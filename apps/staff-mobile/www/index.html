@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>پنل مطب دکتر محسن حیدری</title>
+  <style>
+    :root { --bg: #1B4D3E; --card: #FFFFFF; --ink: #0F2117; --mute: #4A6054; --brand: #1B4D3E; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px;
+      background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, sans-serif;
+    }
+    .card {
+      width: 100%; max-width: 390px; background: var(--card);
+      border-radius: 26px; padding: 30px 24px; text-align: center;
+      box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.35);
+    }
+    .mark { width: 60px; height: 60px; margin: 0 auto 14px; display: block; border-radius: 16px; background: #1B4D3E; padding: 10px; }
+    h1 { margin: 0 0 8px; font-size: 19px; font-weight: 800; color: var(--brand); }
+    p { margin: 0 0 22px; font-size: 14px; line-height: 1.85; color: var(--mute); }
+    .btn {
+      display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px;
+      border-radius: 14px; font-size: 14.5px; font-weight: 700; text-decoration: none;
+      border: 0; cursor: pointer; font-family: inherit; background: var(--brand); color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <svg class="mark" viewBox="-70 -70 1470 1470" aria-hidden="true">
+      <path d="M13.5 575.75 178.18 411.07 411.08 411.07 411.08 178.17 575.75 13.5M575.75 1316.4 411.07 1151.72 411.07 918.82 178.17 918.82 13.5 754.15 230.44 537.21 537.22 537.21 537.22 230.44 754.15 13.5 918.82 178.18 918.82 411.08 1151.72 411.08 1316.4 575.75M754.15 191.91 792.68 230.44 792.68 537.22 1099.46 537.22 1316.4 754.15 1151.72 918.82 918.82 918.82 918.82 1151.72 754.15 1316.4 537.21 1099.46 537.21 792.68 230.44 792.68 191.9 754.15M1137.99 754.15 1099.46 792.68 792.68 792.68 792.68 1099.46 754.15 1138" fill="none" stroke="#C5E39A" stroke-width="120" stroke-linejoin="miter" stroke-miterlimit="4" stroke-linecap="butt"/>
+    </svg>
+    <h1>اتصال به سرور مطب قطع است</h1>
+    <p>برای مشاهدهٔ نوبت‌ها، پروندهٔ بیماران و مدیریت پنل مطب، اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</p>
+    <button class="btn" id="retryBtn" type="button">اتصال دوباره به پنل</button>
+  </main>
+  <script>
+    const target = 'https://drmohsenheidari.ir/' + 'modir.html';
+    document.getElementById('retryBtn').addEventListener('click', function () {
+      window.location.href = target;
+    });
+    window.addEventListener('online', function () {
+      window.location.href = target;
+    });
+  </script>
+</body>
+</html>

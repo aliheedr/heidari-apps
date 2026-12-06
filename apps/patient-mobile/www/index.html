@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>مطب دکتر محسن حیدری</title>
+  <style>
+    :root { --bg: #F4F7F5; --card: #FFFFFF; --ink: #0F2117; --mute: #4A6054; --brand: #1B4D3E; --soft: #E8F0EC; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px;
+      background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, sans-serif;
+    }
+    .card {
+      width: 100%; max-width: 390px; background: var(--card);
+      border: 1px solid rgba(27, 77, 62, 0.10); border-radius: 26px;
+      padding: 32px 24px; text-align: center;
+      box-shadow: 0 20px 48px -24px rgba(15, 33, 23, 0.16);
+    }
+    .mark { width: 64px; height: 64px; margin: 0 auto 16px; display: block; }
+    h1 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: var(--brand); }
+    p { margin: 0 0 22px; font-size: 14px; line-height: 1.85; color: var(--mute); }
+    .acts { display: flex; flex-direction: column; gap: 10px; }
+    .btn {
+      display: flex; align-items: center; justify-content: center; min-height: 48px;
+      border-radius: 14px; font-size: 14.5px; font-weight: 700; text-decoration: none;
+      border: 0; cursor: pointer; font-family: inherit;
+    }
+    .pri { background: var(--brand); color: #fff; }
+    .sec { background: var(--soft); color: var(--ink); }
+    .addr { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(27, 77, 62, 0.10); font-size: 12.5px; color: var(--mute); line-height: 1.7; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <svg class="mark" viewBox="-70 -70 1470 1470" aria-hidden="true">
+      <path d="M13.5 575.75 178.18 411.07 411.08 411.07 411.08 178.17 575.75 13.5M575.75 1316.4 411.07 1151.72 411.07 918.82 178.17 918.82 13.5 754.15 230.44 537.21 537.22 537.21 537.22 230.44 754.15 13.5 918.82 178.18 918.82 411.08 1151.72 411.08 1316.4 575.75M754.15 191.91 792.68 230.44 792.68 537.22 1099.46 537.22 1316.4 754.15 1151.72 918.82 918.82 918.82 918.82 1151.72 754.15 1316.4 537.21 1099.46 537.21 792.68 230.44 792.68 191.9 754.15M1137.99 754.15 1099.46 792.68 792.68 792.68 792.68 1099.46 754.15 1138" fill="none" stroke="#1B4D3E" stroke-width="120" stroke-linejoin="miter" stroke-miterlimit="4" stroke-linecap="butt"/>
+    </svg>
+    <h1>اتصال اینترنت برقرار نیست</h1>
+    <p>برای نوبت‌گیری آنلاین، مشاهدهٔ پرونده و ارتباط با مطب دکتر محسن حیدری، اینترنت گوشی را روشن کنید و دوباره تلاش کنید.</p>
+    <div class="acts">
+      <button class="btn pri" id="retryBtn" type="button">تلاش دوباره</button>
+      <a class="btn sec" href="tel:+983132687535">تماس با مطب: ۰۳۱-۳۲۶۸۷۵۳۵</a>
+    </div>
+    <div class="addr">اصفهان، خیابان بزرگمهر، خیابان ۲۲ بهمن، روبه‌روی مخابرات، بن‌بست جهان، پلاک ۲ · نظام پزشکی ۶۱۸۴۴</div>
+  </main>
+  <script>
+    document.getElementById('retryBtn').addEventListener('click', function () {
+      window.location.href = 'https://drmohsenheidari.ir/';
+    });
+    window.addEventListener('online', function () {
+      window.location.href = 'https://drmohsenheidari.ir/';
+    });
+  </script>
+</body>
+</html>

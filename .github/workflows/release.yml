@@ -1,0 +1,255 @@
+name: Build & Publish GitHub Release (All 4 Apps)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'شماره نسخه (مثلاً v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-macos:
+    needs: meta
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: apps/staff-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Build macOS DMGs sequentially (prevent hdiutil lock)
+        run: |
+          sudo mdutil -a -i off || true
+          npx electron-builder --mac dmg --arm64
+          sleep 5
+          npx electron-builder --mac dmg --x64
+      - name: Organize macOS installers
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          mkdir -p release-out
+          for f in dist/*arm64*.dmg; do
+            [ -f "$f" ] && cp "$f" "release-out/Heidari-Console-macOS-AppleSilicon-${VER}.dmg"
+          done
+          for f in dist/*x64*.dmg; do
+            [ -f "$f" ] && cp "$f" "release-out/Heidari-Console-macOS-Intel-${VER}.dmg"
+          done
+          ls -lh release-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: apps/staff-desktop/release-out/*.dmg
+
+  build-windows:
+    needs: meta
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/staff-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build:win
+      - name: Organize Windows installer
+        shell: bash
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          mkdir -p release-out
+          for f in dist/*.exe; do
+            [ -f "$f" ] && cp "$f" "release-out/Heidari-Console-Windows-x64-${VER}.exe"
+          done
+          ls -lh release-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: apps/staff-desktop/release-out/*.exe
+
+  build-android:
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - { name: Patient, dir: apps/patient-mobile, bg: '#F4F7F5' }
+          - { name: Staff, dir: apps/staff-mobile, bg: '#1B4D3E' }
+    defaults:
+      run:
+        working-directory: ${{ matrix.app.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm install --legacy-peer-deps
+      - name: Prepare Android project & icons
+        run: |
+          npx cap add android
+          npx @capacitor/assets generate --android --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
+          npx cap sync android
+      - name: Build Android APK & AAB
+        working-directory: ${{ matrix.app.dir }}/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          mkdir -p ../release-out
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/release.keystore
+            ./gradlew assembleRelease bundleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="${KEY_PASS:-$KEYSTORE_PASS}"
+            cp app/build/outputs/apk/release/*.apk "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.apk"
+            cp app/build/outputs/bundle/release/*.aab "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.aab"
+          else
+            ./gradlew assembleDebug bundleRelease
+            cp app/build/outputs/apk/debug/*.apk "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.apk"
+            cp app/build/outputs/bundle/release/*.aab "../release-out/Heidari-${{ matrix.app.name }}-Android-unsigned-${VER}.aab"
+          fi
+          ls -lh ../release-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android-${{ matrix.app.name }}
+          path: ${{ matrix.app.dir }}/release-out/*
+
+  build-ios:
+    needs: meta
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - { name: Patient, dir: apps/patient-mobile, bg: '#F4F7F5' }
+          - { name: Staff, dir: apps/staff-mobile, bg: '#1B4D3E' }
+    defaults:
+      run:
+        working-directory: ${{ matrix.app.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --legacy-peer-deps
+      - name: Prepare iOS Xcode project & icons
+        run: |
+          npx cap add ios
+          npx @capacitor/assets generate --ios --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
+          npx cap sync ios
+      - name: Package iOS Xcode Project
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          mkdir -p release-out
+          zip -qr "release-out/Heidari-${{ matrix.app.name }}-iOS-Xcode-${VER}.zip" ios
+          ls -lh release-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ios-${{ matrix.app.name }}
+          path: ${{ matrix.app.dir }}/release-out/*.zip
+
+  publish-release:
+    needs: [meta, build-macos, build-windows, build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256 Checksums
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+      - name: Publish Private GitHub Release (All Platforms)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          cat <<EOF > release-notes.md
+          ## مطب دکتر محسن حیدری — نسخه ${VER}
+
+          تمام اپلیکیشن‌ها به‌صورت زنده به \`drmohsenheidari.ir\` متصل‌اند و تغییرات سایت و پنل مطب بدون نیاز به نصب مجدد روی آن‌ها اعمال می‌شود.
+
+          ### دانلود بر اساس پلتفرم و نوع فایل
+
+          | اپلیکیشن | پلتفرم | نوع فایل | کاربرد |
+          |---|---|---|---|
+          | پنل مطب (کادر و مدیریت) | macOS (Apple Silicon M1–M4) | \`.dmg\` | نصب مستقیم روی مک‌های سری M |
+          | پنل مطب (کادر و مدیریت) | macOS (Intel) | \`.dmg\` | نصب مستقیم روی مک‌های اینتل |
+          | پنل مطب (کادر و مدیریت) | Windows 10 / 11 (64-bit) | \`.exe\` | نصب مستقیم روی کامپیوتر مطب |
+          | اپلیکیشن بیماران | Android | \`.apk\` | دانلود مستقیم از سایت، کافه‌بازار، مایکت |
+          | اپلیکیشن بیماران | Android (Google Play) | \`.aab\` | انتشار در گوگل‌پلی |
+          | اپلیکیشن کادر مطب | Android | \`.apk\` / \`.aab\` | نصب برای کادر مطب |
+          | اپلیکیشن بیماران | iOS (Xcode / App Store) | \`.zip\` | ارسال به App Store یا استورهای ایرانی |
+          | اپلیکیشن کادر مطب | iOS (Unlisted / Xcode) | \`.zip\` | انتشار خصوصی (Unlisted) در App Store |
+
+          - فایل \`SHA256SUMS.txt\` برای بررسی صحت فایل‌ها و \`Source code (zip)\` برای بکاپ کامل سورس همین نسخه پیوست شده است.
+          EOF
+
+          if gh release view "${VER}" >/dev/null 2>&1; then
+            gh release upload "${VER}" release-assets/* --clobber
+            gh release edit "${VER}" --notes-file release-notes.md
+          else
+            gh release create "${VER}" release-assets/* \
+              --title "Dr Heidari Apps ${VER}" \
+              --notes-file release-notes.md
+          fi
+
+      - name: Mirror Public Patient APK (for drmohsenheidari.ir direct download)
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "PUBLIC_RELEASE_TOKEN not set; skipping public mirror."
+            exit 0
+          fi
+          PATIENT_APK="release-assets/Heidari-Patient-Android-${VER}.apk"
+          if [ -f "$PATIENT_APK" ]; then
+            cp "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk
+            if gh release view "${VER}" --repo aliheedr/heidari-downloads >/dev/null 2>&1; then
+              gh release upload "${VER}" "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk --repo aliheedr/heidari-downloads --clobber
+            else
+              gh release create "${VER}" "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk \
+                --repo aliheedr/heidari-downloads \
+                --title "اپلیکیشن بیماران مطب دکتر محسن حیدری ${VER}" \
+                --notes "لینک ثابت آخرین نسخه اندروید بیماران برای صفحه نصب سایت drmohsenheidari.ir"
+            fi
+          fi
