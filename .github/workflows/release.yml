@@ -468,7 +468,7 @@ jobs:
               --notes-file release-notes.md
           fi
 
-      - name: Mirror Public Patient APK (for drmohsenheidari.ir direct download)
+      - name: Mirror Public Installers (All 7 Platforms for 1-Click Site Download)
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           VER: ${{ needs.meta.outputs.version }}
@@ -482,14 +482,26 @@ jobs:
             exit 0
           fi
           PATIENT_APK="release-assets/Heidari-Patient-Android-${VER}.apk"
-          if [ -f "$PATIENT_APK" ]; then
-            cp "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk
+          [ -f "$PATIENT_APK" ] && cp "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk
+          FILES=()
+          for f in \
+            release-assets/Heidari-Patient-Android.apk \
+            release-assets/Heidari-Patient-Android-latest.apk \
+            release-assets/Heidari-Patient-iOS-latest.ipa \
+            release-assets/Heidari-Staff-Android-latest.apk \
+            release-assets/Heidari-Staff-iOS-latest.ipa \
+            release-assets/Heidari-Console-macOS-AppleSilicon-latest.dmg \
+            release-assets/Heidari-Console-macOS-Intel-latest.dmg \
+            release-assets/Heidari-Console-Windows-x64-latest.exe; do
+            [ -f "$f" ] && FILES+=("$f")
+          done
+          if [ "${#FILES[@]}" -gt 0 ]; then
             if gh release view "${VER}" --repo aliheedr/heidari-downloads >/dev/null 2>&1; then
-              gh release upload "${VER}" "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk --repo aliheedr/heidari-downloads --clobber
+              gh release upload "${VER}" "${FILES[@]}" --repo aliheedr/heidari-downloads --clobber
             else
-              gh release create "${VER}" "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk \
+              gh release create "${VER}" "${FILES[@]}" \
                 --repo aliheedr/heidari-downloads \
-                --title "اپلیکیشن بیماران مطب دکتر محسن حیدری ${VER}" \
-                --notes "لینک ثابت آخرین نسخه اندروید بیماران برای صفحه نصب سایت drmohsenheidari.ir"
+                --title "اپلیکیشن‌های مطب دکتر محسن حیدری ${VER}" \
+                --notes "لینک ثابت و خودکار آخرین نسخه برای تمام دستگاه‌ها (بیماران و کادر مطب)"
             fi
           fi
