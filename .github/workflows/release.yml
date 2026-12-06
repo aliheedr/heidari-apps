@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm install
       - name: Build macOS DMGs sequentially (prevent hdiutil lock)
         env:
@@ -65,11 +65,12 @@ jobs:
         run: |
           if [ -z "$CSC_LINK" ]; then
             echo "::warning::گواهی macOS در Secrets نیست؛ نصب‌کننده بدون امضا ساخته می‌شود."
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
           sudo mdutil -a -i off || true
-          npx electron-builder --mac dmg --arm64
+          npx electron-builder --mac dmg --arm64 --publish never
           sleep 5
-          npx electron-builder --mac dmg --x64
+          npx electron-builder --mac dmg --x64 --publish never
       - name: Organize macOS installers
         run: |
           VER="${{ needs.meta.outputs.version }}"
@@ -96,7 +97,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm install
       - name: Build Windows installer
         env:
@@ -138,7 +139,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -204,7 +205,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm install --legacy-peer-deps
       - name: Prepare iOS Xcode project & icons
         run: |
