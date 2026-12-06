@@ -212,6 +212,7 @@ jobs:
           npx cap add ios
           npx @capacitor/assets generate --ios --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
           npx cap sync ios
+          /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string 'ورود سریع و امن به پنل مطب دکتر محسن حیدری با Face ID'" ios/App/App/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :NSFaceIDUsageDescription 'ورود سریع و امن به پنل مطب دکتر محسن حیدری با Face ID'" ios/App/App/Info.plist
       - name: Set iOS build number and version
         env:
           VER: ${{ needs.meta.outputs.version }}
