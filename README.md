@@ -20,15 +20,20 @@ npm run build:mac
 
 ## ۲. ساخت خودکار همهٔ پلتفرم‌ها بدون نصب Android Studio یا ویندوز (GitHub Actions)
 این پوشه را به یک مخزن خصوصی در GitHub (`aliheedr/heidari-apps`) پوش کنید و از تب **Actions**:
-- **Build & Publish GitHub Release (All Apps)** را اجرا کنید ← فایل‌های **macOS (`.dmg`)**، **Windows (`.exe`)**، **Android (`.apk` و `.aab`)** و پروژهٔ آمادهٔ **iOS Xcode (`.zip`)** به‌صورت خودکار ساخته می‌شوند.
+- **Build & Publish GitHub Release (All Apps)** را اجرا کنید ← فایل‌های **macOS (`.dmg`)**، **Windows (`.exe`)**، **Android (`.apk` و `.aab`)** و برای iOS پروژهٔ **Xcode (`.zip`)** ساخته می‌شود. اگر Secrets امضای iOS (بخش زیر) تنظیم شده باشد، فایل **`.ipa`** امضاشده هم ساخته می‌شود.
 - شمارهٔ نسخهٔ اندروید (`versionCode`) و iOS (`CURRENT_PROJECT_VERSION`) از شمارهٔ اجرای گردش‌کار گرفته می‌شود و هر بار بالاتر می‌رود.
 
 ### Secrets لازم (در Settings ← Secrets and variables ← Actions)
 | نام | کاربرد | الزامی |
 |---|---|---|
-| `ANDROID_KEYSTORE_BASE64`، `ANDROID_KEYSTORE_PASSWORD`، `ANDROID_KEY_ALIAS`، `ANDROID_KEY_PASSWORD` | امضای APK و AAB اندروید. بدون آنها انتشار متوقف می‌شود | بله |
+| `ANDROID_KEYSTORE_BASE64`، `ANDROID_KEYSTORE_PASSWORD`، `ANDROID_KEY_ALIAS`، `ANDROID_KEY_PASSWORD` | امضای APK و AAB اندروید. بدون آنها ساخت اندروید شکست می‌خورد و چون انتشار یک‌جاست، هیچ فایلی منتشر نمی‌شود | بله |
 | `MAC_CSC_LINK`، `MAC_CSC_KEY_PASSWORD`، `APPLE_ID`، `APPLE_APP_SPECIFIC_PASSWORD`، `APPLE_TEAM_ID` | امضا و نوتاریزیشن نصب‌کنندهٔ macOS (گواهی Developer ID) | برای نصب بدون هشدار Gatekeeper |
+| `IOS_DIST_P12_BASE64`، `IOS_DIST_P12_PASSWORD`، `IOS_PROFILE_PATIENT_BASE64`، `IOS_PROFILE_STAFF_BASE64`، `APPLE_TEAM_ID` | فایل `.ipa` امضاشده برای App Store یا Unlisted: گواهی Apple Distribution (`.p12` به‌صورت base64) و پروفایل Provisioning هر اپ (base64) | برای `.ipa`؛ بدون آنها فقط `.zip` پروژه ساخته می‌شود |
 | `WIN_CSC_LINK`، `WIN_CSC_KEY_PASSWORD` | امضای نصب‌کنندهٔ Windows (گواهی Code Signing) | برای نصب بدون هشدار SmartScreen |
 | `PUBLIC_RELEASE_TOKEN` | کپی APK بیماران در مخزن عمومی `aliheedr/heidari-downloads` | برای لینک دانلود سایت |
 
-مخزن `aliheedr/heidari-downloads` (عمومی) باید جداگانه ساخته شود؛ اگر نباشد، گردش‌کار فقط هشدار می‌دهد و بقیهٔ انتشار انجام می‌شود.
+مخزن `aliheedr/heidari-downloads` (عمومی) باید جداگانه ساخته شود؛ اگر نباشد، گردش‌کار فقط هشدار می‌دهد و بقیهٔ انتشار انجام می‌شود:
+
+```bash
+gh repo create aliheedr/heidari-downloads --public --description "دانلود اپلیکیشن بیماران مطب دکتر حیدری"
+```
