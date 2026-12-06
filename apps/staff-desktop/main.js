@@ -24,6 +24,11 @@ function createWindow() {
     }
   });
 
+  const archTag = process.platform === 'darwin'
+    ? (process.arch === 'arm64' ? 'mac-arm' : 'mac-intel')
+    : 'win';
+  const ua = `${mainWindow.webContents.getUserAgent()} HeidariApp/${app.getVersion()} (desktop-${archTag})`;
+  mainWindow.webContents.setUserAgent(ua);
   mainWindow.loadURL(CONSOLE_URL);
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
