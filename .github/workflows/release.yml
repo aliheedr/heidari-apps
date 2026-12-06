@@ -1,4 +1,4 @@
-name: Build & Publish GitHub Release (All 4 Apps)
+name: Build & Publish GitHub Release (All Apps)
 
 on:
   push:
@@ -15,6 +15,7 @@ permissions:
   contents: write
 
 env:
+  # امضای macOS و Windows فقط وقتی انجام می‌شود که گواهی در Secrets باشد (کلیدهای CSC_LINK پایین‌تر)
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
@@ -44,7 +45,16 @@ jobs:
           node-version: 22
       - run: npm install
       - name: Build macOS DMGs sequentially (prevent hdiutil lock)
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "$CSC_LINK" ]; then
+            echo "::warning::گواهی macOS در Secrets نیست؛ نصب‌کننده بدون امضا ساخته می‌شود."
+          fi
           sudo mdutil -a -i off || true
           npx electron-builder --mac dmg --arm64
           sleep 5
@@ -77,7 +87,16 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - run: npm run build:win
+      - name: Build Windows installer
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -z "$CSC_LINK" ]; then
+            echo "::warning::گواهی Windows در Secrets نیست؛ نصب‌کننده بدون امضا ساخته می‌شود."
+          fi
+          npm run build:win
       - name: Organize Windows installer
         shell: bash
         run: |
@@ -112,14 +131,24 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - run: npm install --legacy-peer-deps
       - name: Prepare Android project & icons
         run: |
           npx cap add android
           npx @capacitor/assets generate --android --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
           npx cap sync android
-      - name: Build Android APK & AAB
+      - name: Set Android version code and name
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          VC="${{ github.run_number }}"
+          VN="${VER#v}"
+          GRADLE=android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VC}/; s/versionName \"[^\"]*\"/versionName \"${VN}\"/" "$GRADLE"
+          grep -E "versionCode|versionName" "$GRADLE"
+          grep -q "versionCode ${VC}" "$GRADLE"
+      - name: Build Android signed APK & AAB
         working-directory: ${{ matrix.app.dir }}/android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -129,20 +158,19 @@ jobs:
         run: |
           VER="${{ needs.meta.outputs.version }}"
           mkdir -p ../release-out
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > app/release.keystore
-            ./gradlew assembleRelease bundleRelease \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="${KEY_PASS:-$KEYSTORE_PASS}"
-            cp app/build/outputs/apk/release/*.apk "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.apk"
-            cp app/build/outputs/bundle/release/*.aab "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.aab"
-          else
-            ./gradlew assembleDebug bundleRelease
-            cp app/build/outputs/apk/debug/*.apk "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.apk"
-            cp app/build/outputs/bundle/release/*.aab "../release-out/Heidari-${{ matrix.app.name }}-Android-unsigned-${VER}.aab"
+          # نسخهٔ تستی (debug) هرگز منتشر نمی‌شود؛ بدون کلید امضا کار متوقف می‌شود
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::کلید امضای اندروید (ANDROID_KEYSTORE_*) در Secrets نیست؛ انتشار متوقف شد."
+            exit 1
           fi
+          echo "$KEYSTORE_B64" | base64 -d > app/release.keystore
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="${KEY_PASS:-$KEYSTORE_PASS}"
+          cp app/build/outputs/apk/release/*.apk "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.apk"
+          cp app/build/outputs/bundle/release/*.aab "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.aab"
           ls -lh ../release-out
       - uses: actions/upload-artifact@v4
         with:
@@ -172,6 +200,15 @@ jobs:
           npx cap add ios
           npx @capacitor/assets generate --ios --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
           npx cap sync ios
+      - name: Set iOS build number and version
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          VC="${{ github.run_number }}"
+          VN="${VER#v}"
+          PBX=ios/App/App.xcodeproj/project.pbxproj
+          sed -i '' -E "s/CURRENT_PROJECT_VERSION = [0-9]+;/CURRENT_PROJECT_VERSION = ${VC};/g; s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = ${VN};/g" "$PBX"
+          grep -q "CURRENT_PROJECT_VERSION = ${VC};" "$PBX"
       - name: Package iOS Xcode Project
         run: |
           VER="${{ needs.meta.outputs.version }}"
@@ -205,7 +242,7 @@ jobs:
           cat <<EOF > release-notes.md
           ## مطب دکتر محسن حیدری — نسخه ${VER}
 
-          تمام اپلیکیشن‌ها به‌صورت زنده به \`drmohsenheidari.ir\` متصل‌اند و تغییرات سایت و پنل مطب بدون نیاز به نصب مجدد روی آن‌ها اعمال می‌شود.
+          اپلیکیشن‌ها به‌صورت زنده به \`drmohsenheidari.ir\` متصل‌اند و تغییرات سایت و پنل مطب بدون نیاز به نصب مجدد روی آن‌ها اعمال می‌شود.
 
           ### دانلود بر اساس پلتفرم و نوع فایل
 
@@ -239,6 +276,10 @@ jobs:
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "PUBLIC_RELEASE_TOKEN not set; skipping public mirror."
+            exit 0
+          fi
+          if ! gh repo view aliheedr/heidari-downloads >/dev/null 2>&1; then
+            echo "::warning::مخزن aliheedr/heidari-downloads پیدا نشد؛ آینهٔ عمومی ساخته نشد."
             exit 0
           fi
           PATIENT_APK="release-assets/Heidari-Patient-Android-${VER}.apk"

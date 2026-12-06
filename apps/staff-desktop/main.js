@@ -1,10 +1,69 @@
-const { app, BrowserWindow, Menu, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, session } = require('electron');
 const path = require('path');
 
-const CONSOLE_URL = 'https://drmohsenheidari.ir/' + 'modir.html';
-const ALLOWED_HOSTS = new Set(['drmohsenheidari.ir', 'www.drmohsenheidari.ir']);
+// فقط دامنهٔ مطب (و زیردامنه‌هایش) با HTTPS مجاز است. هر چیز دیگر به مرورگر بیرونی می‌رود.
+const CONSOLE_URL = 'https://drmohsenheidari.ir/modir.html';
+const APEX = 'drmohsenheidari.ir';
+const EXTERNAL_PROTOCOLS = /^(https?|mailto|tel):/i;
+const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-read', 'clipboard-sanitized-write']);
 
 let mainWindow = null;
+
+function isAllowedUrl(url) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== 'https:') return false;
+    return hostname === APEX || hostname.endsWith('.' + APEX);
+  } catch (_) {
+    return false;
+  }
+}
+
+function openExternalSafe(url) {
+  if (EXTERNAL_PROTOCOLS.test(url)) shell.openExternal(url);
+}
+
+function webPreferences() {
+  return {
+    preload: path.join(__dirname, 'preload.js'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    spellcheck: false
+  };
+}
+
+// هر پنجره و هر صفحه (از جمله پنجره‌های فرعی) با همین قوانین کنترل می‌شود.
+app.on('web-contents-created', (_event, contents) => {
+  const guard = (event, url) => {
+    if (!isAllowedUrl(url)) {
+      event.preventDefault();
+      openExternalSafe(url);
+    }
+  };
+  contents.on('will-navigate', guard);
+  contents.on('will-redirect', guard);
+
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedUrl(url)) {
+      // پنجرهٔ جدا برای صفحات مطب، تا صفحهٔ فعلی (مثلاً فرم نیمه‌کاره یا پیش‌نمایش چاپ) از بین نرود
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1200,
+          height: 800,
+          minWidth: 900,
+          minHeight: 600,
+          title: 'پنل مطب دکتر محسن حیدری',
+          backgroundColor: '#1B4D3E',
+          webPreferences: webPreferences()
+        }
+      };
+    }
+    openExternalSafe(url);
+    return { action: 'deny' };
+  });
+});
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -15,33 +74,15 @@ function createWindow() {
     title: 'پنل مطب دکتر محسن حیدری',
     backgroundColor: '#1B4D3E',
     icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: false
-    }
+    webPreferences: webPreferences()
   });
 
   mainWindow.loadURL(CONSOLE_URL);
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
-    if (isMainFrame && errorCode !== -3) {
+    if (isMainFrame && errorCode !== -3 && mainWindow) {
       mainWindow.loadFile(path.join(__dirname, 'offline.html'));
     }
-  });
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    try {
-      const parsed = new URL(url);
-      if (ALLOWED_HOSTS.has(parsed.hostname)) {
-        mainWindow.loadURL(url);
-        return { action: 'deny' };
-      }
-    } catch (_) {}
-    shell.openExternal(url);
-    return { action: 'deny' };
   });
 
   mainWindow.on('closed', () => {
@@ -59,7 +100,8 @@ function buildMenu() {
       submenu: [
         {
           label: 'صفحه اصلی پنل',
-          accelerator: 'CmdOrCtrl+H',
+          // Cmd+H روی مک میانبر «پنهان کردن برنامه» است، پس اینجا استفاده نمی‌شود
+          accelerator: 'CmdOrCtrl+Shift+H',
           click: () => mainWindow && mainWindow.loadURL(CONSOLE_URL)
         },
         {
@@ -103,6 +145,14 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    // رد کردن همهٔ درخواست‌های دسترسی (دوربین، میکروفون، موقعیت، اعلان) مگر موارد لازم
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(ALLOWED_PERMISSIONS.has(permission));
+    });
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+      return ALLOWED_PERMISSIONS.has(permission);
+    });
+
     buildMenu();
     createWindow();
     app.on('activate', () => {
