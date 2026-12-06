@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'شماره نسخه (مثلاً v1.0.0)'
+        description: 'شماره نسخه (مثلاً v1.0.2)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.0.2'
 
 permissions:
   contents: write
@@ -38,7 +38,7 @@ jobs:
           # فقط نسخه‌های ساده مثل v1 یا v1.2 یا v1.2.3 مجازند.
           # پیش‌شماره (مثل -beta) مجاز نیست، چون App Store فقط شمارهٔ نسخهٔ عددی می‌پذیرد.
           if ! printf '%s' "$VER" | grep -Eq '^v[0-9]+(\.[0-9]+){0,2}$'; then
-            echo "::error::شماره نسخه نامعتبر است: ${VER} (نمونه: v1.0.0)"
+            echo "::error::شماره نسخه نامعتبر است: ${VER} (نمونه: v1.0.2)"
             exit 1
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -235,7 +235,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Secretهای امضای iOS تنظیم نشده‌اند؛ فقط پروژهٔ Xcode (zip) ساخته می‌شود."
+            echo "::notice::Secretهای امضای iOS تنظیم نشده‌اند؛ فایل IPA بدون امضا (مناسب استورهای ایرانی و Sideloadly) و پروژهٔ Xcode ساخته می‌شود."
           fi
       - name: Install iOS signing certificate and profile
         if: steps.ios_creds.outputs.enabled == 'true'
@@ -328,6 +328,20 @@ jobs:
           mkdir -p release-out
           cp "$IPA" "release-out/Heidari-${APP_NAME}-iOS-${VER}.ipa"
           ls -lh release-out
+      - name: Build Unsigned iOS IPA (for Iranian iOS Stores & Sideloadly)
+        if: steps.ios_creds.outputs.enabled != 'true'
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          mkdir -p release-out
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -sdk iphoneos -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+          else
+            xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+          fi
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/Build/Products/Release-iphoneos/App.app build/ipa/Payload/
+          (cd build/ipa && zip -qr "../../release-out/Heidari-${{ matrix.app.name }}-iOS-${VER}.ipa" Payload)
+          ls -lh release-out
       - name: Package iOS Xcode Project
         run: |
           VER="${{ needs.meta.outputs.version }}"
@@ -351,9 +365,18 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Generate SHA256 Checksums
+      - name: Create Latest-Alias Files & Generate SHA256 Checksums
         working-directory: release-assets
+        env:
+          VER: ${{ needs.meta.outputs.version }}
         run: |
+          [ -f "Heidari-Patient-Android-${VER}.apk" ] && cp "Heidari-Patient-Android-${VER}.apk" "Heidari-Patient-Android-latest.apk"
+          [ -f "Heidari-Staff-Android-${VER}.apk" ] && cp "Heidari-Staff-Android-${VER}.apk" "Heidari-Staff-Android-latest.apk"
+          [ -f "Heidari-Patient-iOS-${VER}.ipa" ] && cp "Heidari-Patient-iOS-${VER}.ipa" "Heidari-Patient-iOS-latest.ipa"
+          [ -f "Heidari-Staff-iOS-${VER}.ipa" ] && cp "Heidari-Staff-iOS-${VER}.ipa" "Heidari-Staff-iOS-latest.ipa"
+          [ -f "Heidari-Console-macOS-AppleSilicon-${VER}.dmg" ] && cp "Heidari-Console-macOS-AppleSilicon-${VER}.dmg" "Heidari-Console-macOS-AppleSilicon-latest.dmg"
+          [ -f "Heidari-Console-macOS-Intel-${VER}.dmg" ] && cp "Heidari-Console-macOS-Intel-${VER}.dmg" "Heidari-Console-macOS-Intel-latest.dmg"
+          [ -f "Heidari-Console-Windows-x64-${VER}.exe" ] && cp "Heidari-Console-Windows-x64-${VER}.exe" "Heidari-Console-Windows-x64-latest.exe"
           # خروجی بیرون از پوشه ساخته می‌شود تا خودِ فایل هش در فهرست قرار نگیرد
           sha256sum * > "$RUNNER_TEMP/SHA256SUMS.txt"
           mv "$RUNNER_TEMP/SHA256SUMS.txt" SHA256SUMS.txt
@@ -363,25 +386,75 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VER: ${{ needs.meta.outputs.version }}
         run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/${VER}"
           cat <<EOF > release-notes.md
-          ## مطب دکتر محسن حیدری — نسخه ${VER}
+          <div dir="rtl">
 
-          اپلیکیشن‌ها به‌صورت زنده به \`drmohsenheidari.ir\` متصل‌اند و تغییرات سایت و پنل مطب بدون نیاز به نصب مجدد روی آن‌ها اعمال می‌شود.
+          # اپلیکیشن‌های مطب دکتر محسن حیدری — نسخهٔ <bdi dir="ltr">${VER}</bdi>
 
-          ### دانلود بر اساس پلتفرم و نوع فایل
+          تمام اپلیکیشن‌ها به‌صورت زنده به <bdi dir="ltr">**drmohsenheidari.ir**</bdi> متصل‌اند؛ تغییرات سایت و پنل مطب به‌طور خودکار در همهٔ اپلیکیشن‌ها اعمال می‌شود و نیازی به ساخت یا انتشار مجدد نیست.
 
-          | اپلیکیشن | پلتفرم | نوع فایل | کاربرد |
+          ### دسکتاپ (پنل کادر و مدیریت مطب)
+          | سیستم‌عامل | پردازنده | فرمت | لینک دانلود |
           |---|---|---|---|
-          | پنل مطب (کادر و مدیریت) | macOS (Apple Silicon M1–M4) | \`.dmg\` | نصب مستقیم روی مک‌های سری M |
-          | پنل مطب (کادر و مدیریت) | macOS (Intel) | \`.dmg\` | نصب مستقیم روی مک‌های اینتل |
-          | پنل مطب (کادر و مدیریت) | Windows 10 / 11 (64-bit) | \`.exe\` | نصب مستقیم روی کامپیوتر مطب |
-          | اپلیکیشن بیماران | Android | \`.apk\` | دانلود مستقیم از سایت، کافه‌بازار، مایکت |
-          | اپلیکیشن بیماران | Android (Google Play) | \`.aab\` | انتشار در گوگل‌پلی |
-          | اپلیکیشن کادر مطب | Android | \`.apk\` / \`.aab\` | نصب برای کادر مطب |
-          | اپلیکیشن بیماران | iOS (App Store) | \`.ipa\` (با امضا) یا \`.zip\` (پروژهٔ Xcode) | ارسال به App Store یا استورهای ایرانی |
-          | اپلیکیشن کادر مطب | iOS (Unlisted) | \`.ipa\` (با امضا) یا \`.zip\` (پروژهٔ Xcode) | انتشار خصوصی (Unlisted) در App Store |
+          | <bdi dir="ltr">macOS</bdi> | <bdi dir="ltr">Apple Silicon (M1–M4)</bdi> | <bdi dir="ltr">\`.dmg\`</bdi> | [<bdi dir="ltr">Heidari-Console-macOS-AppleSilicon-${VER}.dmg</bdi>](${BASE}/Heidari-Console-macOS-AppleSilicon-${VER}.dmg) |
+          | <bdi dir="ltr">macOS</bdi> | <bdi dir="ltr">Intel (x64)</bdi> | <bdi dir="ltr">\`.dmg\`</bdi> | [<bdi dir="ltr">Heidari-Console-macOS-Intel-${VER}.dmg</bdi>](${BASE}/Heidari-Console-macOS-Intel-${VER}.dmg) |
+          | <bdi dir="ltr">Windows</bdi> | <bdi dir="ltr">Windows 10 / 11 (64-bit)</bdi> | <bdi dir="ltr">\`.exe\`</bdi> | [<bdi dir="ltr">Heidari-Console-Windows-x64-${VER}.exe</bdi>](${BASE}/Heidari-Console-Windows-x64-${VER}.exe) |
 
-          - فایل \`SHA256SUMS.txt\` برای بررسی صحت فایل‌ها و \`Source code (zip)\` برای بکاپ کامل سورس همین نسخه پیوست شده است.
+          ### موبایل — اپلیکیشن بیماران (<bdi dir="ltr">\`ir.drmohsenheidari.patient\`</bdi>)
+          | پلتفرم | کاربرد | فرمت | لینک دانلود |
+          |---|---|---|---|
+          | اندروید | نصب مستقیم از سایت، کافه‌بازار و مایکت (امضاشده) | <bdi dir="ltr">\`.apk\`</bdi> | [<bdi dir="ltr">Heidari-Patient-Android-${VER}.apk</bdi>](${BASE}/Heidari-Patient-Android-${VER}.apk) |
+          | اندروید | انتشار در گوگل‌پلی (بستهٔ رسمی امضاشده) | <bdi dir="ltr">\`.aab\`</bdi> | [<bdi dir="ltr">Heidari-Patient-Android-${VER}.aab</bdi>](${BASE}/Heidari-Patient-Android-${VER}.aab) |
+          | <bdi dir="ltr">iOS</bdi> | بستهٔ آمادهٔ نصب برای سیب‌اپ، سیبچه، اناردونی و نصب مستقیم (<bdi dir="ltr">Sideloadly</bdi>) | <bdi dir="ltr">\`.ipa\`</bdi> | [<bdi dir="ltr">Heidari-Patient-iOS-${VER}.ipa</bdi>](${BASE}/Heidari-Patient-iOS-${VER}.ipa) |
+          | <bdi dir="ltr">iOS</bdi> | پروژهٔ <bdi dir="ltr">Xcode</bdi> برای انتشار در اپ‌استور | <bdi dir="ltr">\`.zip\`</bdi> | [<bdi dir="ltr">Heidari-Patient-iOS-Xcode-${VER}.zip</bdi>](${BASE}/Heidari-Patient-iOS-Xcode-${VER}.zip) |
+
+          ### موبایل — اپلیکیشن کادر مطب (<bdi dir="ltr">\`ir.drmohsenheidari.staff\`</bdi>)
+          | پلتفرم | کاربرد | فرمت | لینک دانلود |
+          |---|---|---|---|
+          | اندروید | نصب مستقیم برای کادر مطب (امضاشده) | <bdi dir="ltr">\`.apk\`</bdi> | [<bdi dir="ltr">Heidari-Staff-Android-${VER}.apk</bdi>](${BASE}/Heidari-Staff-Android-${VER}.apk) |
+          | اندروید | انتشار داخلی یا استور در گوگل‌پلی (امضاشده) | <bdi dir="ltr">\`.aab\`</bdi> | [<bdi dir="ltr">Heidari-Staff-Android-${VER}.aab</bdi>](${BASE}/Heidari-Staff-Android-${VER}.aab) |
+          | <bdi dir="ltr">iOS</bdi> | بستهٔ آمادهٔ نصب مستقیم روی آیفون کادر (<bdi dir="ltr">Sideloadly</bdi>) و استور ایرانی | <bdi dir="ltr">\`.ipa\`</bdi> | [<bdi dir="ltr">Heidari-Staff-iOS-${VER}.ipa</bdi>](${BASE}/Heidari-Staff-iOS-${VER}.ipa) |
+          | <bdi dir="ltr">iOS</bdi> | پروژهٔ <bdi dir="ltr">Xcode</bdi> برای انتشار خصوصی (<bdi dir="ltr">Unlisted</bdi>) | <bdi dir="ltr">\`.zip\`</bdi> | [<bdi dir="ltr">Heidari-Staff-iOS-Xcode-${VER}.zip</bdi>](${BASE}/Heidari-Staff-iOS-Xcode-${VER}.zip) |
+
+          ### بررسی اصالت فایل‌ها و نسخهٔ پشتیبان سورس
+          - فایل بررسی سلامت فایل‌ها: [<bdi dir="ltr">SHA256SUMS.txt</bdi>](${BASE}/SHA256SUMS.txt)
+          - بکاپ کامل سورس نسخهٔ <bdi dir="ltr">${VER}</bdi> به‌صورت خودکار در پایین صفحه با نام <bdi dir="ltr">\`Source code (zip)\`</bdi> پیوست شده است.
+
+          </div>
+
+          <br>
+
+          # Dr. Mohsen Heidari Clinic Apps — ${VER}
+
+          Live-synced with **drmohsenheidari.ir** — website and clinic panel updates appear automatically inside all apps without requiring a store rebuild.
+
+          ### Desktop (Staff & Admin Console)
+          | Platform | Architecture | Format | Download |
+          |---|---|---|---|
+          | macOS | Apple Silicon (M1–M4) | \`.dmg\` | [Heidari-Console-macOS-AppleSilicon-${VER}.dmg](${BASE}/Heidari-Console-macOS-AppleSilicon-${VER}.dmg) |
+          | macOS | Intel (x64) | \`.dmg\` | [Heidari-Console-macOS-Intel-${VER}.dmg](${BASE}/Heidari-Console-macOS-Intel-${VER}.dmg) |
+          | Windows | Windows 10 / 11 (64-bit) | \`.exe\` | [Heidari-Console-Windows-x64-${VER}.exe](${BASE}/Heidari-Console-Windows-x64-${VER}.exe) |
+
+          ### Mobile — Patient App (\`ir.drmohsenheidari.patient\`)
+          | Platform | Target | Format | Download |
+          |---|---|---|---|
+          | Android | Direct Install / Cafebazaar / Myket (Signed) | \`.apk\` | [Heidari-Patient-Android-${VER}.apk](${BASE}/Heidari-Patient-Android-${VER}.apk) |
+          | Android | Google Play Store (Signed Bundle) | \`.aab\` | [Heidari-Patient-Android-${VER}.aab](${BASE}/Heidari-Patient-Android-${VER}.aab) |
+          | iOS | Iranian iOS Stores (SibApp / Sibche / Anardoni) & Sideloadly | \`.ipa\` | [Heidari-Patient-iOS-${VER}.ipa](${BASE}/Heidari-Patient-iOS-${VER}.ipa) |
+          | iOS | App Store / Xcode Project | \`.zip\` | [Heidari-Patient-iOS-Xcode-${VER}.zip](${BASE}/Heidari-Patient-iOS-Xcode-${VER}.zip) |
+
+          ### Mobile — Staff App (\`ir.drmohsenheidari.staff\`)
+          | Platform | Target | Format | Download |
+          |---|---|---|---|
+          | Android | Direct Install / Internal Staff (Signed) | \`.apk\` | [Heidari-Staff-Android-${VER}.apk](${BASE}/Heidari-Staff-Android-${VER}.apk) |
+          | Android | Google Play Internal / Store (Signed Bundle) | \`.aab\` | [Heidari-Staff-Android-${VER}.aab](${BASE}/Heidari-Staff-Android-${VER}.aab) |
+          | iOS | Direct Install (Sideloadly) / Iranian Stores | \`.ipa\` | [Heidari-Staff-iOS-${VER}.ipa](${BASE}/Heidari-Staff-iOS-${VER}.ipa) |
+          | iOS | App Store Unlisted / Xcode Project | \`.zip\` | [Heidari-Staff-iOS-Xcode-${VER}.zip](${BASE}/Heidari-Staff-iOS-Xcode-${VER}.zip) |
+
+          ### Verification & Source Backup
+          - Checksums: [SHA256SUMS.txt](${BASE}/SHA256SUMS.txt)
+          - Full source backup for \`${VER}\` is attached automatically below as \`Source code (zip)\`.
           EOF
 
           if gh release view "${VER}" >/dev/null 2>&1; then
