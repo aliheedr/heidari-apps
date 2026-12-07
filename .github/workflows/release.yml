@@ -145,11 +145,29 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm install --legacy-peer-deps
+      - name: Stamp patient version into user agent
+        if: matrix.app.name == 'Patient'
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          # UA باید همان نسخه‌ی اپ باشد؛ وگرنه بنر آپدیت هرگز پاک نمی‌شود. قبل از cap sync باید اعمال شود.
+          VN="${VER#v}"
+          if ! printf '%s' "$VN" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::نسخه‌ی UA باید x.y.z باشد (مثلاً v1.0.4)"
+            exit 1
+          fi
+          sed -i -E "s#HeidariApp/[0-9.]+ \(patient\)#HeidariApp/${VN} (patient)#g" capacitor.config.ts
+          grep -n "HeidariApp/" capacitor.config.ts
       - name: Prepare Android project & icons
         run: |
           npx cap add android
           npx @capacitor/assets generate --android --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColorDark "${{ matrix.app.bg }}"
           npx cap sync android
+      - name: Apply native update installer & push (patient Android)
+        if: matrix.app.name == 'Patient'
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_B64 }}
+        run: bash native-android/apply-native.sh ir.drmohsenheidari.patient
       - name: Set Android version code and name
         env:
           VER: ${{ needs.meta.outputs.version }}
