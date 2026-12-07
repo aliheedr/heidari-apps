@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, shell, ipcMain, session } = require('electron');
 const path = require('path');
+const { initUpdater } = require('./updater');
 
 // فقط دامنهٔ مطب (و زیردامنه‌هایش) با HTTPS مجاز است. هر چیز دیگر به مرورگر بیرونی می‌رود.
 const CONSOLE_URL = 'https://drmohsenheidari.ir/modir.html';
@@ -8,6 +9,7 @@ const EXTERNAL_PROTOCOLS = /^(https?|mailto|tel):/i;
 const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-read', 'clipboard-sanitized-write']);
 
 let mainWindow = null;
+let updater = null;
 
 function isAllowedUrl(url) {
   try {
@@ -83,6 +85,7 @@ function createWindow() {
   const ua = `${mainWindow.webContents.getUserAgent()} HeidariApp/${app.getVersion()} (desktop-${archTag})`;
   mainWindow.webContents.setUserAgent(ua);
   mainWindow.loadURL(CONSOLE_URL);
+  if (updater) updater.attachToWindow(mainWindow);
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, _url, isMainFrame) => {
     if (isMainFrame && errorCode !== -3 && mainWindow) {
@@ -118,6 +121,10 @@ function buildMenu() {
           label: 'چاپ',
           accelerator: 'CmdOrCtrl+P',
           click: () => mainWindow && mainWindow.webContents.print({ silent: false, printBackground: true })
+        },
+        {
+          label: 'بررسی بروزرسانی',
+          click: () => updater && updater.checkForUpdates(true)
         },
         { type: 'separator' },
         { role: 'quit', label: 'خروج' }
@@ -158,6 +165,7 @@ if (!gotLock) {
       return ALLOWED_PERMISSIONS.has(permission);
     });
 
+    updater = initUpdater(() => mainWindow);
     buildMenu();
     createWindow();
     app.on('activate', () => {

@@ -55,6 +55,10 @@ jobs:
         with:
           node-version: 24
       - run: npm install
+      - name: Stamp desktop version into package.json
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+        run: npm version "${VER#v}" --no-git-tag-version --allow-same-version
       - name: Build macOS DMGs sequentially (prevent hdiutil lock)
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -99,6 +103,11 @@ jobs:
         with:
           node-version: 24
       - run: npm install
+      - name: Stamp desktop version into package.json
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+        shell: bash
+        run: npm version "${VER#v}" --no-git-tag-version --allow-same-version
       - name: Build Windows installer
         env:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -145,29 +154,31 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm install --legacy-peer-deps
-      - name: Stamp patient version into user agent
-        if: matrix.app.name == 'Patient'
+      - name: Stamp app version into user agent
         env:
           VER: ${{ needs.meta.outputs.version }}
+          APP_NAME: ${{ matrix.app.name }}
         run: |
-          # UA باید همان نسخه‌ی اپ باشد؛ وگرنه بنر آپدیت هرگز پاک نمی‌شود. قبل از cap sync باید اعمال شود.
           VN="${VER#v}"
+          ROLE=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
           if ! printf '%s' "$VN" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::نسخه‌ی UA باید x.y.z باشد (مثلاً v1.0.4)"
+            echo "::error::نسخه‌ی UA باید x.y.z باشد (مثلاً v1.0.6)"
             exit 1
           fi
-          sed -i -E "s#HeidariApp/[0-9.]+ \(patient\)#HeidariApp/${VN} (patient)#g" capacitor.config.ts
+          sed -i -E "s#HeidariApp/[0-9.]+ \(${ROLE}\)#HeidariApp/${VN} (${ROLE})#g" capacitor.config.ts
           grep -n "HeidariApp/" capacitor.config.ts
       - name: Prepare Android project & icons
         run: |
           npx cap add android
           npx @capacitor/assets generate --android --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColorDark "${{ matrix.app.bg }}"
           npx cap sync android
-      - name: Apply native update installer & push (patient Android)
-        if: matrix.app.name == 'Patient'
+      - name: Apply native update installer & push (Android)
         env:
-          GOOGLE_SERVICES_B64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_B64 }}
-        run: bash native-android/apply-native.sh ir.drmohsenheidari.patient
+          APP_NAME: ${{ matrix.app.name }}
+          GOOGLE_SERVICES_B64: ${{ matrix.app.name == 'Patient' && secrets.FIREBASE_GOOGLE_SERVICES_JSON_B64 || '' }}
+        run: |
+          ROLE=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
+          bash native-android/apply-native.sh "ir.drmohsenheidari.${ROLE}"
       - name: Set Android version code and name
         env:
           VER: ${{ needs.meta.outputs.version }}
@@ -225,6 +236,15 @@ jobs:
         with:
           node-version: 24
       - run: npm install --legacy-peer-deps
+      - name: Stamp app version into user agent (iOS)
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+          APP_NAME: ${{ matrix.app.name }}
+        run: |
+          VN="${VER#v}"
+          ROLE=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
+          sed -i '' -E "s#HeidariApp/[0-9.]+ \(${ROLE}\)#HeidariApp/${VN} (${ROLE})#g" capacitor.config.ts
+          grep -n "HeidariApp/" capacitor.config.ts
       - name: Prepare iOS Xcode project & icons
         run: |
           npx cap add ios
@@ -486,7 +506,7 @@ jobs:
               --notes-file release-notes.md
           fi
 
-      - name: Mirror Public Installers (All 7 Platforms for 1-Click Site Download)
+      - name: Mirror Public Releases (All Platforms for in-app auto-update & direct download)
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           VER: ${{ needs.meta.outputs.version }}
@@ -499,27 +519,26 @@ jobs:
             echo "::warning::مخزن aliheedr/heidari-downloads پیدا نشد؛ آینهٔ عمومی ساخته نشد."
             exit 0
           fi
-          PATIENT_APK="release-assets/Heidari-Patient-Android-${VER}.apk"
-          [ -f "$PATIENT_APK" ] && cp "$PATIENT_APK" release-assets/Heidari-Patient-Android.apk
-          FILES=()
+          mkdir -p public-assets
           for f in \
-            release-assets/Heidari-Patient-Android.apk \
-            release-assets/Heidari-Patient-Android-latest.apk \
-            release-assets/Heidari-Patient-iOS-latest.ipa \
-            release-assets/Heidari-Staff-Android-latest.apk \
-            release-assets/Heidari-Staff-iOS-latest.ipa \
-            release-assets/Heidari-Console-macOS-AppleSilicon-latest.dmg \
-            release-assets/Heidari-Console-macOS-Intel-latest.dmg \
-            release-assets/Heidari-Console-Windows-x64-latest.exe; do
-            [ -f "$f" ] && FILES+=("$f")
+            "Heidari-Patient-Android-${VER}.apk" "Heidari-Patient-Android-latest.apk" \
+            "Heidari-Staff-Android-${VER}.apk" "Heidari-Staff-Android-latest.apk" \
+            "Heidari-Patient-iOS-${VER}.ipa" "Heidari-Patient-iOS-latest.ipa" \
+            "Heidari-Staff-iOS-${VER}.ipa" "Heidari-Staff-iOS-latest.ipa" \
+            "Heidari-Console-macOS-AppleSilicon-${VER}.dmg" "Heidari-Console-macOS-AppleSilicon-latest.dmg" \
+            "Heidari-Console-macOS-Intel-${VER}.dmg" "Heidari-Console-macOS-Intel-latest.dmg" \
+            "Heidari-Console-Windows-x64-${VER}.exe" "Heidari-Console-Windows-x64-latest.exe" \
+            "SHA256SUMS.txt"; do
+            [ -f "release-assets/$f" ] && cp "release-assets/$f" "public-assets/$f"
           done
-          if [ "${#FILES[@]}" -gt 0 ]; then
+          [ -f "release-assets/Heidari-Patient-Android-${VER}.apk" ] && cp "release-assets/Heidari-Patient-Android-${VER}.apk" "public-assets/Heidari-Patient-Android.apk"
+          if [ "$(ls -A public-assets)" ]; then
             if gh release view "${VER}" --repo aliheedr/heidari-downloads >/dev/null 2>&1; then
-              gh release upload "${VER}" "${FILES[@]}" --repo aliheedr/heidari-downloads --clobber
+              gh release upload "${VER}" public-assets/* --repo aliheedr/heidari-downloads --clobber
             else
-              gh release create "${VER}" "${FILES[@]}" \
+              gh release create "${VER}" public-assets/* \
                 --repo aliheedr/heidari-downloads \
                 --title "اپلیکیشن‌های مطب دکتر محسن حیدری ${VER}" \
-                --notes "لینک ثابت و خودکار آخرین نسخه برای تمام دستگاه‌ها (بیماران و کادر مطب)"
+                --notes "فایل‌های رسمی تمام پلتفرم‌ها برای دانلود مستقیم و بروزرسانی خودکار داخل اپلیکیشن‌های drmohsenheidari.ir"
             fi
           fi
