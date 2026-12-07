@@ -17,26 +17,27 @@ const config: CapacitorConfig = {
     contentInset: 'automatic',
     allowsLinkPreview: false,
     preferredContentMode: 'mobile',
-    backgroundColor: '#F4F7F5'
+    backgroundColor: '#123E33'
   },
   android: {
     appendUserAgent: 'HeidariApp/1.0.0 (patient)',
-    backgroundColor: '#F4F7F5',
+    backgroundColor: '#123E33',
     allowMixedContent: false,
     captureInput: true,
     webContentsDebuggingEnabled: false
   },
   plugins: {
     SplashScreen: {
-      launchShowDuration: 1400,
+      launchShowDuration: 1100,
       launchAutoHide: true,
-      backgroundColor: '#F4F7F5',
+      launchFadeOutDuration: 350,
+      backgroundColor: '#123E33',
       androidSplashResourceName: 'splash',
       showSpinner: false
     },
     StatusBar: {
-      style: 'DARK',
-      backgroundColor: '#F4F7F5'
+      style: 'LIGHT',
+      backgroundColor: '#123E33'
     }
   }
 };

@@ -130,8 +130,8 @@ jobs:
       fail-fast: false
       matrix:
         app:
-          - { name: Patient, dir: apps/patient-mobile, bg: '#F4F7F5' }
-          - { name: Staff, dir: apps/staff-mobile, bg: '#1B4D3E' }
+          - { name: Patient, dir: apps/patient-mobile, bg: '#123E33' }
+          - { name: Staff, dir: apps/staff-mobile, bg: '#123E33' }
     defaults:
       run:
         working-directory: ${{ matrix.app.dir }}
@@ -148,7 +148,7 @@ jobs:
       - name: Prepare Android project & icons
         run: |
           npx cap add android
-          npx @capacitor/assets generate --android --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
+          npx @capacitor/assets generate --android --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColorDark "${{ matrix.app.bg }}"
           npx cap sync android
       - name: Set Android version code and name
         env:
@@ -196,8 +196,8 @@ jobs:
       fail-fast: false
       matrix:
         app:
-          - { name: Patient, dir: apps/patient-mobile, bg: '#F4F7F5' }
-          - { name: Staff, dir: apps/staff-mobile, bg: '#1B4D3E' }
+          - { name: Patient, dir: apps/patient-mobile, bg: '#123E33' }
+          - { name: Staff, dir: apps/staff-mobile, bg: '#123E33' }
     defaults:
       run:
         working-directory: ${{ matrix.app.dir }}
@@ -210,7 +210,7 @@ jobs:
       - name: Prepare iOS Xcode project & icons
         run: |
           npx cap add ios
-          npx @capacitor/assets generate --ios --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}"
+          npx @capacitor/assets generate --ios --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColorDark "${{ matrix.app.bg }}"
           npx cap sync ios
           /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string 'ورود سریع و امن به پنل مطب دکتر محسن حیدری با Face ID'" ios/App/App/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :NSFaceIDUsageDescription 'ورود سریع و امن به پنل مطب دکتر محسن حیدری با Face ID'" ios/App/App/Info.plist
       - name: Set iOS build number and version
