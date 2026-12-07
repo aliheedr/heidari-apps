@@ -183,7 +183,8 @@ jobs:
         env:
           VER: ${{ needs.meta.outputs.version }}
         run: |
-          VC="${{ github.run_number }}"
+          # کد نسخه از خود شماره‌ی نسخه (1.0.7 → 10007) تا همیشه رو به بالا باشد، حتی اگر شمارنده‌ی اجراها صفر شود
+          _V="${VER#v}"; IFS=. read -r MA MI PA <<< "$_V"; VC=$(( MA * 10000 + MI * 100 + PA ))
           VN="${VER#v}"
           GRADLE=android/app/build.gradle
           sed -i -E "s/versionCode [0-9]+/versionCode ${VC}/; s/versionName \"[^\"]*\"/versionName \"${VN}\"/" "$GRADLE"
@@ -255,7 +256,8 @@ jobs:
         env:
           VER: ${{ needs.meta.outputs.version }}
         run: |
-          VC="${{ github.run_number }}"
+          # کد نسخه از خود شماره‌ی نسخه (1.0.7 → 10007) تا همیشه رو به بالا باشد، حتی اگر شمارنده‌ی اجراها صفر شود
+          _V="${VER#v}"; IFS=. read -r MA MI PA <<< "$_V"; VC=$(( MA * 10000 + MI * 100 + PA ))
           VN="${VER#v}"
           PBX=ios/App/App.xcodeproj/project.pbxproj
           sed -i '' -E "s/CURRENT_PROJECT_VERSION = [0-9]+;/CURRENT_PROJECT_VERSION = ${VC};/g; s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = ${VN};/g" "$PBX"

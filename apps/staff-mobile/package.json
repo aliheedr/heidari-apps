@@ -4,7 +4,7 @@
   "private": true,
   "description": "اپلیکیشن موبایل کادر مطب و مدیریت دکتر محسن حیدری (Android + iOS)",
   "scripts": {
-    "assets": "npx @capacitor/assets generate --iconBackgroundColor '#1B4D3E' --splashBackgroundColor '#1B4D3E'",
+    "assets": "npx @capacitor/assets generate --iconBackgroundColor '#123E33' --splashBackgroundColor '#123E33'",
     "init:android": "npx cap add android && npm run assets && npx cap sync android",
     "init:ios": "npx cap add ios && npm run assets && npx cap sync ios",
     "sync": "npx cap sync",

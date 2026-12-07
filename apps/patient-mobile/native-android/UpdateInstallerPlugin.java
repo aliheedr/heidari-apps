@@ -32,11 +32,14 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "UpdateInstaller")
 public class UpdateInstallerPlugin extends Plugin {
 
+    /* فقط دامنه‌ی مطب و گیتهاب (به همراه زیردامنه‌ها)؛ برای فایل‌های انتشار گیتهاب فقط دو میزبان دقیق دانلود */
     private static final String[] ALLOWED_HOSTS = {
         "drmohsenheidari.ir",
-        "parisad.ir",
-        "github.com",
-        "githubusercontent.com"
+        "github.com"
+    };
+    private static final String[] ALLOWED_EXACT = {
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
     };
     private static final String FILE_NAME = "clinic-update.apk";
     private static final long MIN_APK_BYTES = 10 * 1024;
@@ -177,6 +180,9 @@ public class UpdateInstallerPlugin extends Plugin {
             String host = u.getHost().toLowerCase();
             for (String h : ALLOWED_HOSTS) {
                 if (host.equals(h) || host.endsWith("." + h)) return true;
+            }
+            for (String h : ALLOWED_EXACT) {
+                if (host.equals(h)) return true;
             }
             return false;
         } catch (Exception e) {
