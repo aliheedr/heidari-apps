@@ -114,18 +114,41 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
 
     // MARK: - Lifecycle Attachment
 
+    func attach(to bridgeVC: CAPBridgeViewController) {
+        self.bridgeVC = bridgeVC
+        DispatchQueue.main.async { [weak self] in
+            self?.tryAttachToBridge(retries: 20)
+        }
+    }
+
     func attach(to window: UIWindow?) {
         guard let window = window else { return }
         self.window = window
 
         DispatchQueue.main.async { [weak self] in
-            self?.tryAttachToBridge(retries: 12)
+            self?.tryAttachToBridge(retries: 20)
         }
+    }
+
+    private func activeKeyWindow() -> UIWindow? {
+        if let w = self.window { return w }
+        if let w = self.bridgeVC?.view.window { return w }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? scenes.flatMap { $0.windows }.first
+    }
+
+    private func findCAPBridge(in vc: UIViewController?) -> CAPBridgeViewController? {
+        if let cap = vc as? CAPBridgeViewController { return cap }
+        for child in vc?.children ?? [] {
+            if let found = findCAPBridge(in: child) { return found }
+        }
+        return nil
     }
 
     private func tryAttachToBridge(retries: Int) {
         guard !attached else { return }
-        guard let root = window?.rootViewController as? CAPBridgeViewController,
+        let candidate = self.bridgeVC ?? findCAPBridge(in: activeKeyWindow()?.rootViewController)
+        guard let root = candidate,
               let wv = root.webView else {
             if retries > 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -134,6 +157,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
             }
             return
         }
+        if self.window == nil { self.window = activeKeyWindow() }
 
         attached = true
         self.bridgeVC = root
@@ -417,7 +441,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
     }
 
     private func showPrivacyLock(promptBiometrics: Bool) {
-        guard let window = self.window else { return }
+        guard let window = activeKeyWindow() else { return }
         if lockOverlay != nil {
             if promptBiometrics { authenticateWithBiometrics() }
             return

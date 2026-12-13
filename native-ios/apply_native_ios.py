@@ -68,6 +68,11 @@ with open(os.path.join(IOS_APP_DIR, "ClinicNativeIOS.swift"), "w", encoding="utf
     f.write(src_swift)
 
 shutil.copyfile(os.path.join(HERE, "AppDelegate.swift"), os.path.join(IOS_APP_DIR, "AppDelegate.swift"))
+for extra_swift in ("SceneDelegate.swift", "CapacitorView.swift"):
+    src_extra = os.path.join(HERE, extra_swift)
+    dst_extra = os.path.join(IOS_APP_DIR, extra_swift)
+    if os.path.exists(src_extra) and os.path.exists(dst_extra):
+        shutil.copyfile(src_extra, dst_extra)
 
 pbx_text = open(PBX, encoding="utf-8").read()
 if "ClinicNativeIOS.swift" not in pbx_text:
