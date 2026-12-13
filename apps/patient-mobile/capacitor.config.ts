@@ -13,14 +13,14 @@ const config: CapacitorConfig = {
   },
   ios: {
     scheme: 'HeidariPatient',
-    appendUserAgent: 'HeidariApp/1.0.3 (patient)',
-    contentInset: 'automatic',
+    appendUserAgent: 'HeidariApp/1.0.10 (patient)',
+    contentInset: 'never',
     allowsLinkPreview: false,
     preferredContentMode: 'mobile',
-    backgroundColor: '#123E33'
+    backgroundColor: '#F7F9F7'
   },
   android: {
-    appendUserAgent: 'HeidariApp/1.0.3 (patient)',
+    appendUserAgent: 'HeidariApp/1.0.10 (patient)',
     backgroundColor: '#123E33',
     allowMixedContent: false,
     captureInput: true,
@@ -28,16 +28,16 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SplashScreen: {
-      launchShowDuration: 1100,
+      launchShowDuration: 900,
       launchAutoHide: true,
-      launchFadeOutDuration: 350,
+      launchFadeOutDuration: 300,
       backgroundColor: '#123E33',
       androidSplashResourceName: 'splash',
       showSpinner: false
     },
     StatusBar: {
-      style: 'LIGHT',
-      backgroundColor: '#123E33'
+      style: 'DARK',
+      overlaysWebView: true
     }
   }
 };

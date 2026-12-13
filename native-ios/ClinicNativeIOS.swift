@@ -37,7 +37,7 @@ private extension UIColor {
 
 // MARK: - iOS 26 Liquid Glass Material Helper (Safe fallback for iOS 17/18)
 
-private func makeLiquidGlassEffect(fallback: UIBlurEffect.Style = .systemUltraThinMaterial) -> UIVisualEffect {
+private func makeLiquidGlassEffect(fallback: UIBlurEffect.Style = .systemChromeMaterial) -> UIVisualEffect {
     if #available(iOS 26.0, *),
        let glassType = NSClassFromString("UIGlassEffect") as? NSObject.Type {
         let instance = glassType.init()
@@ -73,28 +73,40 @@ final class ClinicHaptics {
     }
 }
 
+// MARK: - Tab Model
+
+private struct NativeTabItem: Equatable {
+    let index: Int
+    let label: String
+    let badge: String
+    let active: Bool
+}
+
 // MARK: - Native iOS 26 Experience Manager
 
-final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollViewDelegate {
+final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
     static let shared = ClinicNativeExperience()
 
     private weak var window: UIWindow?
     private weak var bridgeVC: CAPBridgeViewController?
     private weak var webView: WKWebView?
 
-    private var glassDock: UIVisualEffectView?
-    private var backButton: UIButton?
-    private var lockButton: UIButton?
-    private var refreshControl: UIRefreshControl?
+    // Real iOS 26 Liquid Glass Tab Bar (replaces HTML bottom bar — ZERO overlap!)
+    private var tabBarShadow: UIView?
+    private var tabBarGlass: UIVisualEffectView?
+    private var tabStack: UIStackView?
+    private var activePill: UIView?
+    private var tabButtons: [UIControl] = []
+    private var currentTabs: [NativeTabItem] = []
+    private var isKeyboardVisible = false
 
+    private var refreshControl: UIRefreshControl?
     private var lockOverlay: UIView?
     private var isAuthenticating = false
     private var isUnlocked = false
     private var backgroundTimestamp: Date?
     private let graceInterval: TimeInterval = 30.0
     private var pendingShortcutType: String?
-    private var lastScrollOffsetY: CGFloat = 0
-    private var isDockHidden = false
     private var attached = false
 
     private let biometricEnabledKey = "clinic_biometric_lock_enabled_v1"
@@ -102,13 +114,12 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
     var isBiometricLockEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: biometricEnabledKey) == nil {
-                return true // Enabled by default for both Patients & Staff
+                return true
             }
             return UserDefaults.standard.bool(forKey: biometricEnabledKey)
         }
         set {
             UserDefaults.standard.set(newValue, forKey: biometricEnabledKey)
-            updateLockButtonAppearance()
         }
     }
 
@@ -163,8 +174,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         self.bridgeVC = root
         self.webView = wv
 
-        configureWebView(wv)
-        installLiquidGlassDock(in: root.view)
+        configureWebView(wv, rootView: root.view)
         observeSystemEvents()
 
         if isBiometricLockEnabled && !isUnlocked {
@@ -177,21 +187,25 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         }
     }
 
-    // MARK: - WebView Native Enhancements
+    // MARK: - Edge-to-Edge WebView & Native Liquid Glass Tab Sync
 
-    private func configureWebView(_ wv: WKWebView) {
-        let brandColor = UIColor(hex: ClinicIOSBrandConfig.brandHex)
+    private func configureWebView(_ wv: WKWebView, rootView: UIView) {
+        let lightSurface = UIColor(hex: ClinicIOSBrandConfig.brandHex == "#1E4D3F" ? "#FAF6F2" : "#F7F9F7")
+
+        // True edge-to-edge (ZERO green top/bottom bars!)
+        rootView.backgroundColor = lightSurface
+        wv.isOpaque = false
+        wv.backgroundColor = lightSurface
+        wv.scrollView.backgroundColor = lightSurface
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
 
         // Native 120Hz iOS swipe back/forward navigation
         wv.allowsBackForwardNavigationGestures = true
         wv.scrollView.decelerationRate = .normal
-        wv.scrollView.delegate = self
-        wv.backgroundColor = brandColor
-        wv.scrollView.backgroundColor = brandColor
 
         // Native Pull-to-Refresh
         let rc = UIRefreshControl()
-        rc.tintColor = UIColor(hex: ClinicIOSBrandConfig.accentHex)
+        rc.tintColor = UIColor(hex: ClinicIOSBrandConfig.brandHex)
         rc.addTarget(self, action: #selector(handlePullToRefresh(_:)), for: .valueChanged)
         wv.scrollView.refreshControl = rc
         self.refreshControl = rc
@@ -203,12 +217,15 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
 
         let bridgeJS = """
         (function() {
-          if (window.ClinicNativeIOS) return;
+          if (window.__clinicNativeIOSBooted) return;
+          window.__clinicNativeIOSBooted = true;
+
           function post(action, payload) {
             try {
               window.webkit.messageHandlers.ClinicNativeIOS.postMessage({ action: action, payload: payload || {} });
             } catch (e) {}
           }
+
           window.ClinicNativeIOS = {
             platform: 'ios',
             liquidGlass: true,
@@ -220,203 +237,473 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
             toggleBiometric: function() { post('toggleBiometric', {}); },
             lockNow: function() { post('lockNow', {}); }
           };
-          // Subtle native haptic feedback on primary buttons & tabs
+
+          // Sync page background color to native WebView so safe areas NEVER show a mismatched bar
+          var lastBg = '';
+          function syncPageSurface() {
+            try {
+              var bg = getComputedStyle(document.body).backgroundColor;
+              if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
+                bg = getComputedStyle(document.documentElement).backgroundColor;
+              }
+              if (bg && bg !== lastBg && bg !== 'rgba(0, 0, 0, 0)') {
+                lastBg = bg;
+                post('syncSurface', { bg: bg });
+              }
+            } catch (e) {}
+          }
+
+          // Auto-discover the page's fixed bottom tab bar and mirror it in real iOS 26 Liquid Glass
+          var activeNavEl = null;
+          var activeNavItems = [];
+          var lastTabSignature = '';
+
+          function findBottomNav() {
+            var vh = window.innerHeight || 800;
+            var candidates = document.querySelectorAll('nav, .bnav, .mseg, .tabbar, [role="tablist"], footer');
+            var best = null;
+            for (var i = 0; i < candidates.length; i++) {
+              var el = candidates[i];
+              var cs = getComputedStyle(el);
+              if (cs.display === 'none') continue;
+              if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+              var rect = el.getBoundingClientRect();
+              if (rect.height < 40 || rect.height > 120) continue;
+              if (rect.bottom < vh - 40) continue;
+              if (rect.width < window.innerWidth * 0.6) continue;
+              var items = el.querySelectorAll('button, a');
+              var visibleItems = [];
+              for (var j = 0; j < items.length; j++) {
+                var it = items[j];
+                var ics = getComputedStyle(it);
+                if (ics.display !== 'none' && ics.visibility !== 'hidden') {
+                  visibleItems.push(it);
+                }
+              }
+              if (visibleItems.length >= 3 && visibleItems.length <= 6) {
+                best = { el: el, items: visibleItems };
+                break;
+              }
+            }
+            return best;
+          }
+
+          function extractTabInfo(el, idx) {
+            var badge = '';
+            var badgeEl = el.querySelector('.badge, .bdg, .cnt, .dot, [data-badge], sup, .num');
+            if (badgeEl) {
+              var bt = (badgeEl.textContent || '').trim();
+              if (bt && bt !== '0' && bt !== '۰') badge = bt;
+            }
+            // Extract clean Persian label without badge digits
+            var clone = el.cloneNode(true);
+            var badges = clone.querySelectorAll('.badge, .bdg, .cnt, .dot, [data-badge], sup, .num, svg');
+            for (var k = 0; k < badges.length; k++) badges[k].remove();
+            var label = (clone.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (!label) label = (el.getAttribute('aria-label') || '').trim();
+            var cls = (el.className || '').toString();
+            var active = el.getAttribute('aria-current') === 'page'
+              || el.getAttribute('aria-selected') === 'true'
+              || el.hasAttribute('data-active')
+              || /\\b(on|active|cur|selected|is-active)\\b/i.test(cls);
+            return { index: idx, label: label, badge: badge, active: !!active };
+          }
+
+          function syncBottomNav() {
+            syncPageSurface();
+            var found = findBottomNav();
+            if (!found) {
+              if (lastTabSignature !== 'NONE') {
+                lastTabSignature = 'NONE';
+                activeNavEl = null;
+                activeNavItems = [];
+                post('syncTabs', { tabs: [] });
+              }
+              return;
+            }
+            activeNavEl = found.el;
+            activeNavItems = found.items;
+
+            // Hide the flat HTML bar cleanly so ONLY the native iOS 26 Liquid Glass tab bar is visible
+            if (!activeNavEl.dataset.nativeGlassHidden) {
+              activeNavEl.dataset.nativeGlassHidden = '1';
+              activeNavEl.style.opacity = '0';
+              activeNavEl.style.pointerEvents = 'none';
+              activeNavEl.style.visibility = 'hidden';
+            }
+
+            var tabs = [];
+            for (var i = 0; i < activeNavItems.length; i++) {
+              tabs.push(extractTabInfo(activeNavItems[i], i));
+            }
+            var sig = JSON.stringify(tabs);
+            if (sig !== lastTabSignature) {
+              lastTabSignature = sig;
+              post('syncTabs', { tabs: tabs });
+            }
+          }
+
+          window.__clinicSelectNativeTab = function(idx) {
+            if (activeNavItems && activeNavItems[idx]) {
+              activeNavItems[idx].click();
+              setTimeout(syncBottomNav, 80);
+              setTimeout(syncBottomNav, 250);
+            }
+          };
+
+          // Subtle native haptic feedback on interactive taps
           document.addEventListener('click', function(ev) {
             var el = ev.target && ev.target.closest ? ev.target.closest('button, a[role="tab"], .btn, [data-haptic]') : null;
             if (!el) return;
             var style = el.getAttribute('data-haptic') || 'light';
             post('haptic', { style: style });
+            setTimeout(syncBottomNav, 90);
           }, { passive: true });
+
+          // Observe DOM & route changes to keep Liquid Glass tabs 100% synced
+          var timer = null;
+          function scheduleSync() {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(syncBottomNav, 120);
+          }
+
+          window.addEventListener('DOMContentLoaded', function() {
+            syncBottomNav();
+            setTimeout(syncBottomNav, 400);
+            setTimeout(syncBottomNav, 1200);
+            try {
+              var mo = new MutationObserver(scheduleSync);
+              mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-current', 'aria-selected', 'style', 'data-theme'] });
+            } catch (e) {}
+          });
+          window.addEventListener('load', scheduleSync);
+          window.addEventListener('hashchange', scheduleSync);
+          window.addEventListener('popstate', scheduleSync);
+          window.addEventListener('resize', scheduleSync);
         })();
         """
-        let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         contentController.addUserScript(script)
     }
 
     @objc private func handlePullToRefresh(_ sender: UIRefreshControl) {
         ClinicHaptics.impact(.medium)
         webView?.reload()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
             sender.endRefreshing()
         }
     }
 
-    // MARK: - Floating iOS 26 Liquid Glass Capsule
+    // MARK: - True iOS 26 Floating Liquid Glass Tab Bar (Replaces HTML Bottom Nav)
 
-    private func installLiquidGlassDock(in parentView: UIView) {
-        glassDock?.removeFromSuperview()
+    private func updateNativeTabBar(with tabs: [NativeTabItem]) {
+        guard let parentView = bridgeVC?.view else { return }
 
-        let effect = makeLiquidGlassEffect(fallback: .systemUltraThinMaterial)
-        let dock = UIVisualEffectView(effect: effect)
-        dock.translatesAutoresizingMaskIntoConstraints = false
-        dock.layer.cornerRadius = 23
-        dock.layer.cornerCurve = .continuous
-        dock.clipsToBounds = true
-        dock.semanticContentAttribute = .forceRightToLeft
+        if tabs.isEmpty {
+            hideTabBar(animated: true)
+            currentTabs = []
+            return
+        }
 
-        // Specular glass edge highlight for depth & contrast
-        dock.layer.borderWidth = 0.75
-        dock.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        let structureChanged = tabs.count != currentTabs.count
+            || zip(tabs, currentTabs).contains { $0.label != $1.label || $0.badge != $1.badge }
+
+        currentTabs = tabs
+
+        if tabBarShadow == nil {
+            buildTabBarContainer(in: parentView)
+        }
+
+        if structureChanged || tabButtons.count != tabs.count {
+            rebuildTabButtons(tabs: tabs)
+        } else {
+            updateActiveTabVisuals(tabs: tabs, animated: true)
+        }
+
+        if !isKeyboardVisible {
+            showTabBar(animated: true)
+        }
+    }
+
+    private func buildTabBarContainer(in parentView: UIView) {
+        let shadowWrap = UIView()
+        shadowWrap.translatesAutoresizingMaskIntoConstraints = false
+        shadowWrap.backgroundColor = .clear
+        shadowWrap.layer.shadowColor = UIColor.black.cgColor
+        shadowWrap.layer.shadowOpacity = 0.14
+        shadowWrap.layer.shadowRadius = 20
+        shadowWrap.layer.shadowOffset = CGSize(width: 0, height: 8)
+        shadowWrap.alpha = 0
+
+        let glass = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemChromeMaterial))
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        glass.layer.cornerRadius = 31
+        glass.layer.cornerCurve = .continuous
+        glass.clipsToBounds = true
+        glass.layer.borderWidth = 0.75
+        glass.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
 
         if UIAccessibility.isReduceTransparencyEnabled {
-            dock.backgroundColor = UIColor(hex: ClinicIOSBrandConfig.brandHex).withAlphaComponent(0.94)
+            glass.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.96)
         }
+
+        // Sliding active liquid pill inside the glass bar
+        let pill = UIView()
+        pill.backgroundColor = UIColor(hex: ClinicIOSBrandConfig.brandHex).withAlphaComponent(0.13)
+        pill.layer.cornerRadius = 25
+        pill.layer.cornerCurve = .continuous
+        pill.isUserInteractionEnabled = false
 
         let stack = UIStackView()
         stack.axis = .horizontal
-        stack.alignment = .center
-        stack.distribution = .equalSpacing
-        stack.spacing = 6
+        stack.alignment = .fill
+        stack.distribution = .fillEqually
+        stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.semanticContentAttribute = .forceRightToLeft
 
-        let btnBack = makeGlassIconButton(symbol: "chevron.forward", label: "بازگشت", action: #selector(didTapBack))
-        let btnHome = makeGlassIconButton(symbol: "house.fill", label: "صفحه اصلی", action: #selector(didTapHome))
-        let btnLock = makeGlassIconButton(symbol: "faceid", label: "قفل Face ID", action: #selector(didTapLock))
-        let btnShare = makeGlassIconButton(symbol: "square.and.arrow.up", label: "اشتراک‌گذاری", action: #selector(didTapShare))
+        glass.contentView.addSubview(pill)
+        glass.contentView.addSubview(stack)
+        shadowWrap.addSubview(glass)
+        parentView.addSubview(shadowWrap)
 
-        // Long press on Face ID button toggles biometric lock ON/OFF
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(didLongPressLock(_:)))
-        longPress.minimumPressDuration = 0.55
-        btnLock.addGestureRecognizer(longPress)
-
-        self.backButton = btnBack
-        self.lockButton = btnLock
-        updateLockButtonAppearance()
-
-        [btnBack, btnHome, btnLock, btnShare].forEach { stack.addArrangedSubview($0) }
-        dock.contentView.addSubview(stack)
-
-        // Wrap in shadow container so outer shadow isn't clipped
-        parentView.addSubview(dock)
         NSLayoutConstraint.activate([
-            dock.centerXAnchor.constraint(equalTo: parentView.centerXAnchor),
-            dock.bottomAnchor.constraint(equalTo: parentView.safeAreaLayoutGuide.bottomAnchor, constant: -10),
-            dock.heightAnchor.constraint(equalToConstant: 46),
+            shadowWrap.leadingAnchor.constraint(equalTo: parentView.leadingAnchor, constant: 14),
+            shadowWrap.trailingAnchor.constraint(equalTo: parentView.trailingAnchor, constant: -14),
+            shadowWrap.bottomAnchor.constraint(equalTo: parentView.safeAreaLayoutGuide.bottomAnchor, constant: -4),
+            shadowWrap.heightAnchor.constraint(equalToConstant: 62),
 
-            stack.leadingAnchor.constraint(equalTo: dock.contentView.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: dock.contentView.trailingAnchor, constant: -12),
-            stack.topAnchor.constraint(equalTo: dock.contentView.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: dock.contentView.bottomAnchor)
+            glass.topAnchor.constraint(equalTo: shadowWrap.topAnchor),
+            glass.bottomAnchor.constraint(equalTo: shadowWrap.bottomAnchor),
+            glass.leadingAnchor.constraint(equalTo: shadowWrap.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: shadowWrap.trailingAnchor),
+
+            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -5),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -6)
         ])
 
-        self.glassDock = dock
+        self.tabBarShadow = shadowWrap
+        self.tabBarGlass = glass
+        self.tabStack = stack
+        self.activePill = pill
     }
 
-    private func makeGlassIconButton(symbol: String, label: String, action: Selector) -> UIButton {
-        let btn = UIButton(type: .system)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        btn.setImage(UIImage(systemName: symbol, withConfiguration: cfg), for: .normal)
-        btn.tintColor = UIColor.label
-        btn.accessibilityLabel = label
-        btn.translatesAutoresizingMaskIntoConstraints = false
+    private func rebuildTabButtons(tabs: [NativeTabItem]) {
+        guard let stack = tabStack else { return }
+        tabButtons.forEach { $0.removeFromSuperview() }
+        tabButtons.removeAll()
+
+        for tab in tabs {
+            let btn = makeTabControl(for: tab)
+            stack.addArrangedSubview(btn)
+            tabButtons.append(btn)
+        }
+
+        tabBarShadow?.layoutIfNeeded()
+        updateActiveTabVisuals(tabs: tabs, animated: false)
+    }
+
+    private func makeTabControl(for tab: NativeTabItem) -> UIControl {
+        let control = UIControl()
+        control.tag = tab.index
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.addTarget(self, action: #selector(didTapNativeTab(_:)), for: .touchUpInside)
+
+        let vstack = UIStackView()
+        vstack.axis = .vertical
+        vstack.alignment = .center
+        vstack.distribution = .fill
+        vstack.spacing = 2
+        vstack.isUserInteractionEnabled = false
+        vstack.translatesAutoresizingMaskIntoConstraints = false
+
+        let symbolName = sfSymbol(for: tab.label, active: tab.active)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 18, weight: tab.active ? .semibold : .regular)
+        let imgView = UIImageView(image: UIImage(systemName: symbolName, withConfiguration: cfg))
+        imgView.tag = 101
+        imgView.contentMode = .scaleAspectFit
+        imgView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            btn.widthAnchor.constraint(equalToConstant: 40),
-            btn.heightAnchor.constraint(equalToConstant: 38)
+            imgView.heightAnchor.constraint(equalToConstant: 22)
         ])
-        btn.addTarget(self, action: action, for: .touchUpInside)
-        return btn
-    }
 
-    private func updateLockButtonAppearance() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let btn = self.lockButton else { return }
-            let enabled = self.isBiometricLockEnabled
-            let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-            let name = enabled ? "faceid" : "lock.open"
-            btn.setImage(UIImage(systemName: name, withConfiguration: cfg), for: .normal)
-            btn.tintColor = enabled ? UIColor(hex: ClinicIOSBrandConfig.accentHex) : UIColor.secondaryLabel
+        let lbl = UILabel()
+        lbl.tag = 102
+        lbl.text = tab.label
+        lbl.font = .systemFont(ofSize: 10.5, weight: tab.active ? .bold : .medium)
+        lbl.textAlignment = .center
+        lbl.adjustsFontSizeToFitWidth = true
+        lbl.minimumScaleFactor = 0.8
+
+        vstack.addArrangedSubview(imgView)
+        vstack.addArrangedSubview(lbl)
+        control.addSubview(vstack)
+
+        NSLayoutConstraint.activate([
+            vstack.centerXAnchor.constraint(equalTo: control.centerXAnchor),
+            vstack.centerYAnchor.constraint(equalTo: control.centerYAnchor),
+            vstack.leadingAnchor.constraint(greaterThanOrEqualTo: control.leadingAnchor, constant: 2),
+            vstack.trailingAnchor.constraint(lessThanOrEqualTo: control.trailingAnchor, constant: -2)
+        ])
+
+        if !tab.badge.isEmpty {
+            let badgeLbl = UILabel()
+            badgeLbl.text = " \(tab.badge) "
+            badgeLbl.font = .systemFont(ofSize: 9.5, weight: .bold)
+            badgeLbl.textColor = .white
+            badgeLbl.backgroundColor = UIColor(hex: "#B83344")
+            badgeLbl.layer.cornerRadius = 8
+            badgeLbl.clipsToBounds = true
+            badgeLbl.isUserInteractionEnabled = false
+            badgeLbl.translatesAutoresizingMaskIntoConstraints = false
+            control.addSubview(badgeLbl)
+            NSLayoutConstraint.activate([
+                badgeLbl.topAnchor.constraint(equalTo: control.topAnchor, constant: 2),
+                badgeLbl.centerXAnchor.constraint(equalTo: control.centerXAnchor, constant: -14),
+                badgeLbl.heightAnchor.constraint(equalToConstant: 16)
+            ])
         }
+
+        return control
     }
 
-    private func setDockHidden(_ hidden: Bool) {
-        guard isDockHidden != hidden, let dock = glassDock else { return }
-        isDockHidden = hidden
-        UIView.animate(
-            withDuration: 0.34,
-            delay: 0,
-            usingSpringWithDamping: 0.82,
-            initialSpringVelocity: 0.4,
-            options: [.allowUserInteraction, .beginFromCurrentState]
-        ) {
-            dock.alpha = hidden ? 0.0 : 1.0
-            dock.transform = hidden ? CGAffineTransform(translationX: 0, y: 28).scaledBy(x: 0.92, y: 0.92) : .identity
+    private func updateActiveTabVisuals(tabs: [NativeTabItem], animated: Bool) {
+        let brandColor = UIColor(hex: ClinicIOSBrandConfig.brandHex)
+        let inactiveColor = UIColor.label.withAlphaComponent(0.62)
+
+        var activeControl: UIControl?
+        for (idx, tab) in tabs.enumerated() {
+            guard idx < tabButtons.count else { continue }
+            let ctrl = tabButtons[idx]
+            let color = tab.active ? brandColor : inactiveColor
+            if let img = ctrl.viewWithTag(101) as? UIImageView {
+                let sym = sfSymbol(for: tab.label, active: tab.active)
+                let cfg = UIImage.SymbolConfiguration(pointSize: 18, weight: tab.active ? .semibold : .regular)
+                img.image = UIImage(systemName: sym, withConfiguration: cfg)
+                img.tintColor = color
+            }
+            if let lbl = ctrl.viewWithTag(102) as? UILabel {
+                lbl.textColor = color
+                lbl.font = .systemFont(ofSize: 10.5, weight: tab.active ? .bold : .medium)
+            }
+            if tab.active { activeControl = ctrl }
         }
-    }
 
-    // MARK: - Dock Actions
-
-    @objc private func didTapBack() {
-        guard let wv = webView else { return }
-        if wv.canGoBack {
-            ClinicHaptics.impact(.light)
-            wv.goBack()
+        guard let pill = activePill, let glass = tabBarGlass else { return }
+        if let target = activeControl {
+            let frameInGlass = target.convert(target.bounds, to: glass.contentView)
+            let applyFrame = {
+                pill.alpha = 1
+                pill.frame = frameInGlass
+            }
+            if animated && pill.frame.width > 0 {
+                UIView.animate(
+                    withDuration: 0.34,
+                    delay: 0,
+                    usingSpringWithDamping: 0.78,
+                    initialSpringVelocity: 0.5,
+                    options: [.allowUserInteraction, .beginFromCurrentState],
+                    animations: applyFrame
+                )
+            } else {
+                applyFrame()
+            }
         } else {
-            ClinicHaptics.notify(.warning)
+            pill.alpha = 0
         }
     }
 
-    @objc private func didTapHome() {
+    private func sfSymbol(for label: String, active: Bool) -> String {
+        if label.contains("امروز") { return active ? "sun.max.fill" : "sun.max" }
+        if label.contains("خانه") || label.contains("اصلی") { return active ? "house.fill" : "house" }
+        if label.contains("تقویم") || label.contains("نوبت") || label.contains("رزرو") { return "calendar" }
+        if label.contains("بیمار") || label.contains("مراجع") || label.contains("پرونده") { return active ? "person.2.fill" : "person.2" }
+        if label.contains("مالی") || label.contains("حساب") || label.contains("درآمد") || label.contains("صندوق") { return active ? "creditcard.fill" : "creditcard" }
+        if label.contains("خدمات") || label.contains("درمان") { return "sparkles" }
+        if label.contains("پیام") || label.contains("چت") { return active ? "message.fill" : "message" }
+        if label.contains("بیشتر") || label.contains("منو") || label.contains("تنظیمات") { return "ellipsis" }
+        return active ? "circle.grid.2x2.fill" : "circle.grid.2x2"
+    }
+
+    @objc private func didTapNativeTab(_ sender: UIControl) {
         ClinicHaptics.selection()
-        loadURLString(ClinicIOSBrandConfig.homeURL)
+        let idx = sender.tag
+        // Optimistic spring animation before web DOM confirms
+        let updated = currentTabs.map {
+            NativeTabItem(index: $0.index, label: $0.label, badge: $0.badge, active: $0.index == idx)
+        }
+        currentTabs = updated
+        updateActiveTabVisuals(tabs: updated, animated: true)
+        webView?.evaluateJavaScript("window.__clinicSelectNativeTab && window.__clinicSelectNativeTab(\(idx));", completionHandler: nil)
     }
 
-    @objc private func didTapLock() {
-        ClinicHaptics.impact(.medium)
-        if isBiometricLockEnabled {
-            isUnlocked = false
-            showPrivacyLock(promptBiometrics: true)
+    private func showTabBar(animated: Bool) {
+        guard let bar = tabBarShadow else { return }
+        let show = {
+            bar.alpha = 1
+            bar.transform = .identity
+        }
+        if animated {
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.3, options: [.allowUserInteraction], animations: show)
         } else {
-            isBiometricLockEnabled = true
-            showToast("قفل Face ID فعال شد")
+            show()
         }
     }
 
-    @objc private func didLongPressLock(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
-        ClinicHaptics.notify(.success)
-        isBiometricLockEnabled.toggle()
-        showToast(isBiometricLockEnabled ? "قفل Face ID فعال شد" : "قفل Face ID غیرفعال شد")
-    }
-
-    @objc private func didTapShare() {
-        ClinicHaptics.impact(.light)
-        let currentURL = webView?.url?.absoluteString ?? ClinicIOSBrandConfig.homeURL
-        presentShareSheet(title: ClinicIOSBrandConfig.appTitle, text: ClinicIOSBrandConfig.subtitle, urlString: currentURL)
-    }
-
-    // MARK: - Scroll & Keyboard Awareness
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        let y = scrollView.contentOffset.y
-        let delta = y - lastScrollOffsetY
-        if y <= 12 {
-            setDockHidden(false)
-        } else if delta > 14 {
-            setDockHidden(true)
-        } else if delta < -14 {
-            setDockHidden(false)
+    private func hideTabBar(animated: Bool) {
+        guard let bar = tabBarShadow else { return }
+        let hide = {
+            bar.alpha = 0
+            bar.transform = CGAffineTransform(translationX: 0, y: 24)
         }
-        lastScrollOffsetY = y
-        backButton?.alpha = (webView?.canGoBack ?? false) ? 1.0 : 0.35
+        if animated {
+            UIView.animate(withDuration: 0.22, animations: hide)
+        } else {
+            hide()
+        }
     }
+
+    // MARK: - Dynamic Page Surface Color Sync (Zero Green Strips!)
+
+    private func syncSurfaceColor(cssRGB: String) {
+        let numbers = cssRGB
+            .components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted)
+            .compactMap { Double($0) }
+        guard numbers.count >= 3 else { return }
+        let r = CGFloat(numbers[0] / 255.0)
+        let g = CGFloat(numbers[1] / 255.0)
+        let b = CGFloat(numbers[2] / 255.0)
+        let color = UIColor(red: r, green: g, blue: b, alpha: 1.0)
+        DispatchQueue.main.async { [weak self] in
+            self?.bridgeVC?.view.backgroundColor = color
+            self?.webView?.backgroundColor = color
+            self?.webView?.scrollView.backgroundColor = color
+        }
+    }
+
+    // MARK: - System Events
 
     private func observeSystemEvents() {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-        nc.addObserver(self, selector: #selector(accessibilityChanged), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
     }
 
-    @objc private func keyboardWillShow() { setDockHidden(true) }
-    @objc private func keyboardWillHide() { setDockHidden(false) }
-    @objc private func accessibilityChanged() {
-        if let parent = bridgeVC?.view {
-            installLiquidGlassDock(in: parent)
+    @objc private func keyboardWillShow() {
+        isKeyboardVisible = true
+        hideTabBar(animated: true)
+    }
+
+    @objc private func keyboardWillHide() {
+        isKeyboardVisible = false
+        if !currentTabs.isEmpty {
+            showTabBar(animated: true)
         }
     }
 
-    // MARK: - Native Face ID / Touch ID Privacy Shield
+    // MARK: - Native Face ID / Touch ID Privacy Shield (Patients & Staff)
 
     func appWillResignActive() {
         guard isBiometricLockEnabled else { return }
@@ -430,7 +717,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
             return
         }
         if let ts = backgroundTimestamp, Date().timeIntervalSince(ts) < graceInterval, isUnlocked {
-            // Grace period for SMS OTP switching: remove shield without re-prompting
             backgroundTimestamp = nil
             removePrivacyLock(animated: true)
             return
@@ -449,7 +735,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
 
         let overlay = UIView(frame: window.bounds)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        overlay.backgroundColor = UIColor(hex: ClinicIOSBrandConfig.brandHex).withAlphaComponent(0.35)
+        overlay.backgroundColor = UIColor(hex: ClinicIOSBrandConfig.brandHex).withAlphaComponent(0.30)
 
         let blur = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemUltraThinMaterialDark))
         blur.frame = overlay.bounds
@@ -483,7 +769,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         let subLbl = UILabel()
         subLbl.text = "برای حفظ محرمانگی اطلاعات پزشکی، با Face ID وارد شوید"
         subLbl.font = .systemFont(ofSize: 13.5, weight: .regular)
-        subLbl.textColor = UIColor.white.withAlphaComponent(0.82)
+        subLbl.textColor = UIColor.white.withAlphaComponent(0.84)
         subLbl.textAlignment = .center
         subLbl.numberOfLines = 0
 
@@ -551,7 +837,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
                 }
             }
         } else {
-            // Device has no passcode/biometrics enrolled — never lock user out
             DispatchQueue.main.async { [weak self] in
                 self?.isAuthenticating = false
                 self?.isUnlocked = true
@@ -583,12 +868,9 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         }
         ClinicHaptics.impact(.medium)
         switch type {
-        case "clinic.booking":
-            loadURLString(ClinicIOSBrandConfig.bookingURL)
-        case "clinic.records":
-            loadURLString(ClinicIOSBrandConfig.recordsURL)
-        case "clinic.services":
-            loadURLString(ClinicIOSBrandConfig.servicesURL)
+        case "clinic.booking": loadURLString(ClinicIOSBrandConfig.bookingURL)
+        case "clinic.records": loadURLString(ClinicIOSBrandConfig.recordsURL)
+        case "clinic.services": loadURLString(ClinicIOSBrandConfig.servicesURL)
         case "clinic.call":
             if let url = URL(string: ClinicIOSBrandConfig.phoneURL) {
                 UIApplication.shared.open(url)
@@ -611,6 +893,24 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         let payload = dict["payload"] as? [String: Any] ?? [:]
 
         switch action {
+        case "syncSurface":
+            if let bg = payload["bg"] as? String {
+                syncSurfaceColor(cssRGB: bg)
+            }
+
+        case "syncTabs":
+            let rawList = payload["tabs"] as? [[String: Any]] ?? []
+            let parsed = rawList.compactMap { item -> NativeTabItem? in
+                guard let idx = item["index"] as? Int else { return nil }
+                let label = item["label"] as? String ?? ""
+                let badge = item["badge"] as? String ?? ""
+                let active = item["active"] as? Bool ?? false
+                return NativeTabItem(index: idx, label: label, badge: badge, active: active)
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.updateNativeTabBar(with: parsed)
+            }
+
         case "haptic":
             let style = payload["style"] as? String ?? "light"
             switch style {
@@ -648,7 +948,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
 
         case "toggleBiometric":
             isBiometricLockEnabled.toggle()
-            showToast(isBiometricLockEnabled ? "قفل Face ID فعال شد" : "قفل Face ID غیرفعال شد")
 
         case "lockNow":
             isUnlocked = false
@@ -666,7 +965,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         if !text.isEmpty { items.append("\(title)\n\(text)") } else { items.append(title) }
         if let url = URL(string: urlString) { items.append(url) }
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        vc.popoverPresentationController?.sourceView = glassDock ?? bridgeVC?.view
+        vc.popoverPresentationController?.sourceView = tabBarShadow ?? bridgeVC?.view
         bridgeVC?.present(vc, animated: true)
     }
 
@@ -679,7 +978,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         let interval = max(5, fireDate.timeIntervalSinceNow)
 
         let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, _ in
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = title
@@ -689,10 +988,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
             let req = UNNotificationRequest(identifier: "clinic.reminder.\(id)", content: content, trigger: trigger)
             center.add(req) { err in
                 if err == nil {
-                    DispatchQueue.main.async {
-                        ClinicHaptics.notify(.success)
-                        self?.showToast("یادآور نوبت روی گوشی ثبت شد")
-                    }
+                    DispatchQueue.main.async { ClinicHaptics.notify(.success) }
                 }
             }
         }
@@ -706,7 +1002,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
         let startMs = payload["startMs"] as? Double ?? (Date().timeIntervalSince1970 * 1000 + 86400_000)
         let endMs = payload["endMs"] as? Double ?? (startMs + 3600_000)
 
-        let saveBlock: (Bool) -> Void = { [weak self] granted in
+        let saveBlock: (Bool) -> Void = { granted in
             guard granted else { return }
             let event = EKEvent(eventStore: store)
             event.title = title
@@ -715,17 +1011,12 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
             event.startDate = Date(timeIntervalSince1970: startMs / 1000.0)
             event.endDate = Date(timeIntervalSince1970: endMs / 1000.0)
             event.calendar = store.defaultCalendarForNewEvents
-            event.addAlarm(EKAlarm(relativeOffset: -7200)) // 2 hours before
+            event.addAlarm(EKAlarm(relativeOffset: -7200))
             do {
                 try store.save(event, span: .thisEvent)
-                DispatchQueue.main.async {
-                    ClinicHaptics.notify(.success)
-                    self?.showToast("نوبت به تقویم آیفون اضافه شد")
-                }
+                DispatchQueue.main.async { ClinicHaptics.notify(.success) }
             } catch {
-                DispatchQueue.main.async {
-                    ClinicHaptics.notify(.error)
-                }
+                DispatchQueue.main.async { ClinicHaptics.notify(.error) }
             }
         }
 
@@ -733,44 +1024,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UIScrollVi
             store.requestWriteOnlyAccessToEvents { granted, _ in saveBlock(granted) }
         } else {
             store.requestAccess(to: .event) { granted, _ in saveBlock(granted) }
-        }
-    }
-
-    // MARK: - Subtle Liquid Glass Toast
-
-    private func showToast(_ text: String) {
-        guard let parent = bridgeVC?.view else { return }
-        let toast = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemThinMaterialDark))
-        toast.translatesAutoresizingMaskIntoConstraints = false
-        toast.layer.cornerRadius = 18
-        toast.layer.cornerCurve = .continuous
-        toast.clipsToBounds = true
-        toast.alpha = 0
-
-        let lbl = UILabel()
-        lbl.text = text
-        lbl.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        lbl.textColor = .label
-        lbl.textAlignment = .center
-        lbl.translatesAutoresizingMaskIntoConstraints = false
-
-        toast.contentView.addSubview(lbl)
-        parent.addSubview(toast)
-
-        NSLayoutConstraint.activate([
-            toast.centerXAnchor.constraint(equalTo: parent.centerXAnchor),
-            toast.topAnchor.constraint(equalTo: parent.safeAreaLayoutGuide.topAnchor, constant: 14),
-            lbl.topAnchor.constraint(equalTo: toast.contentView.topAnchor, constant: 10),
-            lbl.bottomAnchor.constraint(equalTo: toast.contentView.bottomAnchor, constant: -10),
-            lbl.leadingAnchor.constraint(equalTo: toast.contentView.leadingAnchor, constant: 18),
-            lbl.trailingAnchor.constraint(equalTo: toast.contentView.trailingAnchor, constant: -18)
-        ])
-
-        UIView.animate(withDuration: 0.25) { toast.alpha = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-            UIView.animate(withDuration: 0.25, animations: { toast.alpha = 0 }) { _ in
-                toast.removeFromSuperview()
-            }
         }
     }
 }

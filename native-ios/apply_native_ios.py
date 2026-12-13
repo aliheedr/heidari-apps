@@ -74,6 +74,21 @@ for extra_swift in ("SceneDelegate.swift", "CapacitorView.swift"):
     if os.path.exists(src_extra) and os.path.exists(dst_extra):
         shutil.copyfile(src_extra, dst_extra)
 
+# Ensure SwiftUI root view is 100% edge-to-edge (no colored safe-area bars top/bottom)
+for candidate in ("ContentView.swift", "App.swift", "MainApp.swift"):
+    p = os.path.join(IOS_APP_DIR, candidate)
+    if os.path.exists(p):
+        txt = open(p, encoding="utf-8").read()
+        if "CapacitorView()" in txt and ".ignoresSafeArea" not in txt:
+            txt = txt.replace("CapacitorView()", "CapacitorView().ignoresSafeArea()")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(txt)
+for extra_swift in ("SceneDelegate.swift", "CapacitorView.swift"):
+    src_extra = os.path.join(HERE, extra_swift)
+    dst_extra = os.path.join(IOS_APP_DIR, extra_swift)
+    if os.path.exists(src_extra) and os.path.exists(dst_extra):
+        shutil.copyfile(src_extra, dst_extra)
+
 pbx_text = open(PBX, encoding="utf-8").read()
 if "ClinicNativeIOS.swift" not in pbx_text:
     FILE_REF = "A1C000012600000000000001"
@@ -110,7 +125,7 @@ with open(PLIST, "rb") as f:
 data["NSFaceIDUsageDescription"] = f"ورود سریع و حفظ محرمانگی اطلاعات در {app_name} با Face ID"
 data["NSCalendarsUsageDescription"] = f"افزودن خودکار نوبت {app_name} به تقویم آیفون شما"
 data["NSCalendarsWriteOnlyAccessUsageDescription"] = f"افزودن خودکار نوبت {app_name} به تقویم آیفون شما"
-data["UIStatusBarStyle"] = "UIStatusBarStyleLightContent"
+data["UIStatusBarStyle"] = "UIStatusBarStyleDarkContent"
 
 if ROLE == "staff":
     data["UIApplicationShortcutItems"] = [
