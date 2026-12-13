@@ -247,11 +247,14 @@ jobs:
           sed -i '' -E "s#HeidariApp/[0-9.]+ \(${ROLE}\)#HeidariApp/${VN} (${ROLE})#g" capacitor.config.ts
           grep -n "HeidariApp/" capacitor.config.ts
       - name: Prepare iOS Xcode project & icons
+        env:
+          APP_NAME: ${{ matrix.app.name }}
         run: |
           npx cap add ios
           npx @capacitor/assets generate --ios --iconBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColor "${{ matrix.app.bg }}" --splashBackgroundColorDark "${{ matrix.app.bg }}"
           npx cap sync ios
-          /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string 'ورود سریع و امن به پنل مطب دکتر محسن حیدری با Face ID'" ios/App/App/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :NSFaceIDUsageDescription 'ورود سریع و امن به پنل مطب دکتر محسن حیدری با Face ID'" ios/App/App/Info.plist
+          ROLE=$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')
+          python3 ../../native-ios/apply_native_ios.py "$ROLE"
       - name: Set iOS build number and version
         env:
           VER: ${{ needs.meta.outputs.version }}
