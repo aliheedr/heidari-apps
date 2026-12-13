@@ -276,7 +276,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
               for (var j = 0; j < items.length; j++) {
                 var it = items[j];
                 var ics = getComputedStyle(it);
-                if (ics.display !== 'none' && ics.visibility !== 'hidden') {
+                if (ics.display !== 'none') {
                   visibleItems.push(it);
                 }
               }
@@ -295,7 +295,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
               var bt = (badgeEl.textContent || '').trim();
               if (bt && bt !== '0' && bt !== '۰') badge = bt;
             }
-            // Extract clean Persian label without badge digits
             var clone = el.cloneNode(true);
             var badges = clone.querySelectorAll('.badge, .bdg, .cnt, .dot, [data-badge], sup, .num, svg');
             for (var k = 0; k < badges.length; k++) badges[k].remove();
@@ -309,12 +308,28 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             return { index: idx, label: label, badge: badge, active: !!active };
           }
 
+          // Only hide HTML bottom bar AFTER native Swift confirms the Liquid Glass bar is rendered
+          window.__clinicNativeTabBarActive = function(isActive) {
+            if (!activeNavEl) return;
+            if (isActive) {
+              activeNavEl.style.opacity = '0';
+              activeNavEl.style.pointerEvents = 'none';
+            } else {
+              activeNavEl.style.opacity = '';
+              activeNavEl.style.pointerEvents = '';
+            }
+          };
+
           function syncBottomNav() {
             syncPageSurface();
             var found = findBottomNav();
             if (!found) {
               if (lastTabSignature !== 'NONE') {
                 lastTabSignature = 'NONE';
+                if (activeNavEl) {
+                  activeNavEl.style.opacity = '';
+                  activeNavEl.style.pointerEvents = '';
+                }
                 activeNavEl = null;
                 activeNavItems = [];
                 post('syncTabs', { tabs: [] });
@@ -323,14 +338,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             }
             activeNavEl = found.el;
             activeNavItems = found.items;
-
-            // Hide the flat HTML bar cleanly so ONLY the native iOS 26 Liquid Glass tab bar is visible
-            if (!activeNavEl.dataset.nativeGlassHidden) {
-              activeNavEl.dataset.nativeGlassHidden = '1';
-              activeNavEl.style.opacity = '0';
-              activeNavEl.style.pointerEvents = 'none';
-              activeNavEl.style.visibility = 'hidden';
-            }
 
             var tabs = [];
             for (var i = 0; i < activeNavItems.length; i++) {
@@ -351,7 +358,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             }
           };
 
-          // Subtle native haptic feedback on interactive taps
           document.addEventListener('click', function(ev) {
             var el = ev.target && ev.target.closest ? ev.target.closest('button, a[role="tab"], .btn, [data-haptic]') : null;
             if (!el) return;
@@ -360,7 +366,6 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             setTimeout(syncBottomNav, 90);
           }, { passive: true });
 
-          // Observe DOM & route changes to keep Liquid Glass tabs 100% synced
           var timer = null;
           function scheduleSync() {
             if (timer) clearTimeout(timer);
@@ -373,7 +378,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             setTimeout(syncBottomNav, 1200);
             try {
               var mo = new MutationObserver(scheduleSync);
-              mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-current', 'aria-selected', 'style', 'data-theme'] });
+              mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-current', 'aria-selected', 'data-theme'] });
             } catch (e) {}
           });
           window.addEventListener('load', scheduleSync);
@@ -423,6 +428,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         if !isKeyboardVisible {
             showTabBar(animated: true)
         }
+        webView?.evaluateJavaScript("window.__clinicNativeTabBarActive && window.__clinicNativeTabBarActive(true);", completionHandler: nil)
     }
 
     private func buildTabBarContainer(in parentView: UIView) {
@@ -641,6 +647,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
 
     private func showTabBar(animated: Bool) {
         guard let bar = tabBarShadow else { return }
+        bar.superview?.bringSubviewToFront(bar)
         let show = {
             bar.alpha = 1
             bar.transform = .identity
@@ -901,10 +908,11 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         case "syncTabs":
             let rawList = payload["tabs"] as? [[String: Any]] ?? []
             let parsed = rawList.compactMap { item -> NativeTabItem? in
-                guard let idx = item["index"] as? Int else { return nil }
+                guard let idxNum = item["index"] as? NSNumber else { return nil }
+                let idx = idxNum.intValue
                 let label = item["label"] as? String ?? ""
                 let badge = item["badge"] as? String ?? ""
-                let active = item["active"] as? Bool ?? false
+                let active = (item["active"] as? NSNumber)?.boolValue ?? false
                 return NativeTabItem(index: idx, label: label, badge: badge, active: active)
             }
             DispatchQueue.main.async { [weak self] in
