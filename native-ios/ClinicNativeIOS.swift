@@ -264,6 +264,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             var best = null;
             for (var i = 0; i < candidates.length; i++) {
               var el = candidates[i];
+              if (el.hasAttribute('data-no-native-tabbar')) continue;
               var cs = getComputedStyle(el);
               if (cs.display === 'none') continue;
               if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
