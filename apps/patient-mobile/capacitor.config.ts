@@ -13,14 +13,14 @@ const config: CapacitorConfig = {
   },
   ios: {
     scheme: 'HeidariPatient',
-    appendUserAgent: 'HeidariApp/1.0.10 (patient)',
+    appendUserAgent: 'HeidariApp/1.0.17 (patient)',
     contentInset: 'never',
     allowsLinkPreview: false,
     preferredContentMode: 'mobile',
     backgroundColor: '#F7F9F7'
   },
   android: {
-    appendUserAgent: 'HeidariApp/1.0.10 (patient)',
+    appendUserAgent: 'HeidariApp/1.0.17 (patient)',
     backgroundColor: '#123E33',
     allowMixedContent: false,
     captureInput: true,
@@ -36,8 +36,9 @@ const config: CapacitorConfig = {
       showSpinner: false
     },
     StatusBar: {
-      style: 'DARK',
-      overlaysWebView: true
+      style: 'LIGHT',
+      overlaysWebView: false,
+      backgroundColor: '#F7F9F7'
     }
   }
 };

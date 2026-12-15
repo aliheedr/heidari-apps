@@ -15,14 +15,14 @@ const config: CapacitorConfig = {
   },
   ios: {
     scheme: 'HeidariStaff',
-    appendUserAgent: 'HeidariApp/1.0.10 (staff)',
+    appendUserAgent: 'HeidariApp/1.0.17 (staff)',
     contentInset: 'never',
     allowsLinkPreview: false,
     preferredContentMode: 'mobile',
     backgroundColor: '#F7F9F7'
   },
   android: {
-    appendUserAgent: 'HeidariApp/1.0.10 (staff)',
+    appendUserAgent: 'HeidariApp/1.0.17 (staff)',
     backgroundColor: '#123E33',
     allowMixedContent: false,
     captureInput: true,
@@ -39,7 +39,8 @@ const config: CapacitorConfig = {
     },
     StatusBar: {
       style: 'LIGHT',
-      overlaysWebView: true
+      overlaysWebView: false,
+      backgroundColor: '#F7F9F7'
     }
   }
 };
