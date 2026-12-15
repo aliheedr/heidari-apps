@@ -403,6 +403,7 @@ jobs:
 
   publish-release:
     needs: [meta, build-macos, build-windows, build-android, build-ios]
+    if: always() && !cancelled() && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-macos.result == 'success' || needs.build-windows.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -515,13 +516,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
           VER: ${{ needs.meta.outputs.version }}
+          PUB_REPO: ${{ github.repository_owner }}/heidari-downloads
+          PUB_URL: ${{ github.server_url }}/${{ github.repository_owner }}/heidari-downloads
+          SITE_URL: https://drmohsenheidari.ir
+          SITE_HOST: drmohsenheidari.ir
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "PUBLIC_RELEASE_TOKEN not set; skipping public mirror."
             exit 0
           fi
-          if ! gh repo view aliheedr/heidari-downloads >/dev/null 2>&1; then
-            echo "::warning::مخزن aliheedr/heidari-downloads پیدا نشد؛ آینهٔ عمومی ساخته نشد."
+          if ! gh repo view "${PUB_REPO}" >/dev/null 2>&1; then
+            echo "::warning::مخزن ${PUB_REPO} پیدا نشد؛ آینهٔ عمومی ساخته نشد."
             exit 0
           fi
           mkdir -p public-assets
@@ -537,13 +542,64 @@ jobs:
             [ -f "release-assets/$f" ] && cp "release-assets/$f" "public-assets/$f"
           done
           [ -f "release-assets/Heidari-Patient-Android-${VER}.apk" ] && cp "release-assets/Heidari-Patient-Android-${VER}.apk" "public-assets/Heidari-Patient-Android.apk"
+
+          PUB_BASE="${PUB_URL}/releases/download/${VER}"
+          cat <<EOF > public-release-notes.md
+          <div dir="rtl">
+
+          ## اپلیکیشن‌های رسمی مطب دکتر محسن حیدری — نسخهٔ <bdi dir="ltr">${VER}</bdi>
+
+          ### اپلیکیشن بیماران
+          | پلتفرم | فرمت | لینک دانلود |
+          |---|---|---|
+          | اندروید | \`APK\` | [دانلود اندروید بیماران](${PUB_BASE}/Heidari-Patient-Android-${VER}.apk) |
+          | آیفون (iOS) | \`IPA\` | [دانلود آیفون بیماران](${PUB_BASE}/Heidari-Patient-iOS-${VER}.ipa) |
+
+          ### اپلیکیشن کادر و مدیریت مطب
+          | پلتفرم | فرمت | لینک دانلود |
+          |---|---|---|
+          | مک (Apple Silicon) | \`DMG\` | [دانلود مک اپل سیلیکون](${PUB_BASE}/Heidari-Console-macOS-AppleSilicon-${VER}.dmg) |
+          | مک (Intel) | \`DMG\` | [دانلود مک اینتل](${PUB_BASE}/Heidari-Console-macOS-Intel-${VER}.dmg) |
+          | ویندوز (۶۴ بیتی) | \`EXE\` | [دانلود ویندوز](${PUB_BASE}/Heidari-Console-Windows-x64-${VER}.exe) |
+          | اندروید کادر | \`APK\` | [دانلود اندروید کادر](${PUB_BASE}/Heidari-Staff-Android-${VER}.apk) |
+          | آیفون کادر | \`IPA\` | [دانلود آیفون کادر](${PUB_BASE}/Heidari-Staff-iOS-${VER}.ipa) |
+
+          فایل بررسی اصالت: [SHA256SUMS.txt](${PUB_BASE}/SHA256SUMS.txt)
+
+          </div>
+          EOF
+
           if [ "$(ls -A public-assets)" ]; then
-            if gh release view "${VER}" --repo aliheedr/heidari-downloads >/dev/null 2>&1; then
-              gh release upload "${VER}" public-assets/* --repo aliheedr/heidari-downloads --clobber
+            if gh release view "${VER}" --repo "${PUB_REPO}" >/dev/null 2>&1; then
+              gh release upload "${VER}" public-assets/* --repo "${PUB_REPO}" --clobber
+              gh release edit "${VER}" --repo "${PUB_REPO}" --title "اپلیکیشن‌های مطب دکتر محسن حیدری ${VER}" --notes-file public-release-notes.md --latest
             else
               gh release create "${VER}" public-assets/* \
-                --repo aliheedr/heidari-downloads \
+                --repo "${PUB_REPO}" \
                 --title "اپلیکیشن‌های مطب دکتر محسن حیدری ${VER}" \
-                --notes "فایل‌های رسمی تمام پلتفرم‌ها برای دانلود مستقیم و بروزرسانی خودکار داخل اپلیکیشن‌های drmohsenheidari.ir"
+                --notes-file public-release-notes.md \
+                --latest
+            fi
+          fi
+
+          # Sync branded README.md to public downloads repo automatically
+          if [ -f "docs/HEIDARI-DOWNLOADS-README.md" ]; then
+            sed \
+              -e "s#{{REPO_URL}}#${PUB_URL}#g" \
+              -e "s#{{SITE_URL}}#${SITE_URL}#g" \
+              -e "s#{{SITE_HOST}}#${SITE_HOST}#g" \
+              -e "s#{{VER}}#${VER}#g" \
+              docs/HEIDARI-DOWNLOADS-README.md > rendered-readme.md
+            SHA=$(gh api "repos/${PUB_REPO}/contents/README.md" --jq '.sha' 2>/dev/null || true)
+            B64=$(base64 -w 0 rendered-readme.md)
+            if [ -n "$SHA" ]; then
+              gh api -X PUT "repos/${PUB_REPO}/contents/README.md" \
+                -f message="Update downloads README for ${VER}" \
+                -f content="$B64" \
+                -f sha="$SHA" >/dev/null 2>&1 || echo "README sync skipped (token scope)"
+            else
+              gh api -X PUT "repos/${PUB_REPO}/contents/README.md" \
+                -f message="Update downloads README for ${VER}" \
+                -f content="$B64" >/dev/null 2>&1 || echo "README sync skipped (token scope)"
             fi
           fi
