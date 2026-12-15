@@ -444,20 +444,24 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
 
         let glass = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemChromeMaterial))
         glass.translatesAutoresizingMaskIntoConstraints = false
-        glass.layer.cornerRadius = 31
+        glass.layer.cornerRadius = 34
         glass.layer.cornerCurve = .continuous
         glass.clipsToBounds = true
-        glass.layer.borderWidth = 0.75
-        glass.layer.borderColor = UIColor.white.withAlphaComponent(0.45).cgColor
+        glass.layer.borderWidth = 0.85
+        glass.layer.borderColor = UIColor.white.withAlphaComponent(0.50).cgColor
 
         if UIAccessibility.isReduceTransparencyEnabled {
             glass.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.96)
         }
 
-        // Sliding active liquid pill inside the glass bar
+        // High-contrast colored active chip inside the Liquid Glass bar
         let pill = UIView()
-        pill.backgroundColor = UIColor(hex: ClinicIOSBrandConfig.brandHex).withAlphaComponent(0.13)
-        pill.layer.cornerRadius = 25
+        pill.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(hex: "#2E7D5B").withAlphaComponent(0.96)
+                : UIColor(hex: ClinicIOSBrandConfig.brandHex).withAlphaComponent(0.96)
+        }
+        pill.layer.cornerRadius = 29
         pill.layer.cornerCurve = .continuous
         pill.isUserInteractionEnabled = false
 
@@ -465,7 +469,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         stack.axis = .horizontal
         stack.alignment = .fill
         stack.distribution = .fillEqually
-        stack.spacing = 2
+        stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.semanticContentAttribute = .forceRightToLeft
 
@@ -478,7 +482,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             shadowWrap.leadingAnchor.constraint(equalTo: parentView.leadingAnchor, constant: 14),
             shadowWrap.trailingAnchor.constraint(equalTo: parentView.trailingAnchor, constant: -14),
             shadowWrap.bottomAnchor.constraint(equalTo: parentView.safeAreaLayoutGuide.bottomAnchor, constant: -4),
-            shadowWrap.heightAnchor.constraint(equalToConstant: 62),
+            shadowWrap.heightAnchor.constraint(equalToConstant: 68),
 
             glass.topAnchor.constraint(equalTo: shadowWrap.topAnchor),
             glass.bottomAnchor.constraint(equalTo: shadowWrap.bottomAnchor),
@@ -522,27 +526,27 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         vstack.axis = .vertical
         vstack.alignment = .center
         vstack.distribution = .fill
-        vstack.spacing = 2
+        vstack.spacing = 3
         vstack.isUserInteractionEnabled = false
         vstack.translatesAutoresizingMaskIntoConstraints = false
 
         let symbolName = sfSymbol(for: tab.label, active: tab.active)
-        let cfg = UIImage.SymbolConfiguration(pointSize: 18, weight: tab.active ? .semibold : .regular)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 21, weight: tab.active ? .bold : .semibold)
         let imgView = UIImageView(image: UIImage(systemName: symbolName, withConfiguration: cfg))
         imgView.tag = 101
         imgView.contentMode = .scaleAspectFit
         imgView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            imgView.heightAnchor.constraint(equalToConstant: 22)
+            imgView.heightAnchor.constraint(equalToConstant: 25)
         ])
 
         let lbl = UILabel()
         lbl.tag = 102
         lbl.text = tab.label
-        lbl.font = .systemFont(ofSize: 10.5, weight: tab.active ? .bold : .medium)
+        lbl.font = .systemFont(ofSize: tab.active ? 12.0 : 11.5, weight: tab.active ? .bold : .semibold)
         lbl.textAlignment = .center
         lbl.adjustsFontSizeToFitWidth = true
-        lbl.minimumScaleFactor = 0.8
+        lbl.minimumScaleFactor = 0.85
 
         vstack.addArrangedSubview(imgView)
         vstack.addArrangedSubview(lbl)
@@ -558,18 +562,18 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         if !tab.badge.isEmpty {
             let badgeLbl = UILabel()
             badgeLbl.text = " \(tab.badge) "
-            badgeLbl.font = .systemFont(ofSize: 9.5, weight: .bold)
+            badgeLbl.font = .systemFont(ofSize: 10.0, weight: .bold)
             badgeLbl.textColor = .white
             badgeLbl.backgroundColor = UIColor(hex: "#B83344")
-            badgeLbl.layer.cornerRadius = 8
+            badgeLbl.layer.cornerRadius = 8.5
             badgeLbl.clipsToBounds = true
             badgeLbl.isUserInteractionEnabled = false
             badgeLbl.translatesAutoresizingMaskIntoConstraints = false
             control.addSubview(badgeLbl)
             NSLayoutConstraint.activate([
                 badgeLbl.topAnchor.constraint(equalTo: control.topAnchor, constant: 2),
-                badgeLbl.centerXAnchor.constraint(equalTo: control.centerXAnchor, constant: -14),
-                badgeLbl.heightAnchor.constraint(equalToConstant: 16)
+                badgeLbl.centerXAnchor.constraint(equalTo: control.centerXAnchor, constant: -15),
+                badgeLbl.heightAnchor.constraint(equalToConstant: 17)
             ])
         }
 
@@ -577,30 +581,30 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
     }
 
     private func updateActiveTabVisuals(tabs: [NativeTabItem], animated: Bool) {
-        let brandColor = UIColor(hex: ClinicIOSBrandConfig.brandHex)
-        let inactiveColor = UIColor.label.withAlphaComponent(0.62)
+        let activeColor = UIColor.white
+        let inactiveColor = UIColor.label.withAlphaComponent(0.84)
 
         var activeControl: UIControl?
         for (idx, tab) in tabs.enumerated() {
             guard idx < tabButtons.count else { continue }
             let ctrl = tabButtons[idx]
-            let color = tab.active ? brandColor : inactiveColor
+            let color = tab.active ? activeColor : inactiveColor
             if let img = ctrl.viewWithTag(101) as? UIImageView {
                 let sym = sfSymbol(for: tab.label, active: tab.active)
-                let cfg = UIImage.SymbolConfiguration(pointSize: 18, weight: tab.active ? .semibold : .regular)
+                let cfg = UIImage.SymbolConfiguration(pointSize: 21, weight: tab.active ? .bold : .semibold)
                 img.image = UIImage(systemName: sym, withConfiguration: cfg)
                 img.tintColor = color
             }
             if let lbl = ctrl.viewWithTag(102) as? UILabel {
                 lbl.textColor = color
-                lbl.font = .systemFont(ofSize: 10.5, weight: tab.active ? .bold : .medium)
+                lbl.font = .systemFont(ofSize: tab.active ? 12.0 : 11.5, weight: tab.active ? .bold : .semibold)
             }
             if tab.active { activeControl = ctrl }
         }
 
         guard let pill = activePill, let glass = tabBarGlass else { return }
         if let target = activeControl {
-            let frameInGlass = target.convert(target.bounds, to: glass.contentView)
+            let frameInGlass = target.convert(target.bounds, to: glass.contentView).insetBy(dx: 1, dy: 0)
             let applyFrame = {
                 pill.alpha = 1
                 pill.frame = frameInGlass
