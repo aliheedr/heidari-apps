@@ -37,12 +37,12 @@ private extension UIColor {
 
 // MARK: - iOS 26 Liquid Glass Material Helper (Safe fallback for iOS 17/18)
 
-private func makeLiquidGlassEffect(fallback: UIBlurEffect.Style = .systemChromeMaterial) -> UIVisualEffect {
+private func makeLiquidGlassEffect(fallback: UIBlurEffect.Style = .systemChromeMaterial, interactive: Bool = false) -> UIVisualEffect {
     if #available(iOS 26.0, *),
        let glassType = NSClassFromString("UIGlassEffect") as? NSObject.Type {
         let instance = glassType.init()
         if let effect = instance as? UIVisualEffect {
-            if effect.responds(to: Selector(("setInteractive:"))) {
+            if interactive && effect.responds(to: Selector(("setInteractive:"))) {
                 effect.setValue(true, forKey: "interactive")
             }
             return effect
@@ -352,11 +352,31 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
           }
 
           window.__clinicSelectNativeTab = function(idx) {
-            if (activeNavItems && activeNavItems[idx]) {
-              activeNavItems[idx].click();
-              setTimeout(syncBottomNav, 80);
-              setTimeout(syncBottomNav, 250);
+            var live = findBottomNav();
+            if (live && live.items && live.items.length) {
+              activeNavEl = live.el;
+              activeNavItems = live.items;
             }
+            var target = activeNavItems && activeNavItems[idx];
+            if (!target || !target.isConnected) return;
+            var prevPE = activeNavEl ? activeNavEl.style.pointerEvents : '';
+            if (activeNavEl) activeNavEl.style.pointerEvents = 'auto';
+            try {
+              var ev = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
+              var notCancelled = target.dispatchEvent(ev);
+              if (notCancelled && target.tagName === 'A' && !target.hasAttribute('data-book')) {
+                var href = target.getAttribute('href') || '';
+                if (href && href !== '#' && href.indexOf('javascript:') !== 0) {
+                  window.location.href = target.href;
+                }
+              }
+            } catch (e) {
+              try { target.click(); } catch (e2) {}
+            } finally {
+              if (activeNavEl) activeNavEl.style.pointerEvents = prevPE;
+            }
+            setTimeout(syncBottomNav, 80);
+            setTimeout(syncBottomNav, 250);
           };
 
           document.addEventListener('click', function(ev) {
@@ -373,15 +393,22 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             timer = setTimeout(syncBottomNav, 120);
           }
 
-          window.addEventListener('DOMContentLoaded', function() {
+          function boot() {
             syncBottomNav();
             setTimeout(syncBottomNav, 400);
             setTimeout(syncBottomNav, 1200);
             try {
-              var mo = new MutationObserver(scheduleSync);
-              mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-current', 'aria-selected', 'data-theme'] });
+              if (document.body) {
+                var mo = new MutationObserver(scheduleSync);
+                mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-current', 'aria-selected', 'data-theme'] });
+              }
             } catch (e) {}
-          });
+          }
+          if (document.readyState === 'loading') {
+            window.addEventListener('DOMContentLoaded', boot);
+          } else {
+            boot();
+          }
           window.addEventListener('load', scheduleSync);
           window.addEventListener('hashchange', scheduleSync);
           window.addEventListener('popstate', scheduleSync);
@@ -390,6 +417,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         """
         let script = WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         contentController.addUserScript(script)
+        wv.evaluateJavaScript(bridgeJS, completionHandler: nil)
     }
 
     @objc private func handlePullToRefresh(_ sender: UIRefreshControl) {
@@ -442,7 +470,9 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         shadowWrap.layer.shadowOffset = CGSize(width: 0, height: 8)
         shadowWrap.alpha = 0
 
-        let glass = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemChromeMaterial))
+        let glass = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemChromeMaterial, interactive: false))
+        glass.isUserInteractionEnabled = true
+        glass.contentView.isUserInteractionEnabled = true
         glass.translatesAutoresizingMaskIntoConstraints = false
         glass.layer.cornerRadius = 34
         glass.layer.cornerCurve = .continuous
@@ -517,8 +547,9 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
     }
 
     private func makeTabControl(for tab: NativeTabItem) -> UIControl {
-        let control = UIControl()
+        let control = UIButton(type: .custom)
         control.tag = tab.index
+        control.isUserInteractionEnabled = true
         control.translatesAutoresizingMaskIntoConstraints = false
         control.addTarget(self, action: #selector(didTapNativeTab(_:)), for: .touchUpInside)
 
