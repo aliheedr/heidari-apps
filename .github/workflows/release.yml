@@ -42,6 +42,16 @@ jobs:
             exit 1
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Ensure GitHub Release exists (bypasses 500MB Actions Artifact quota)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          if ! gh release view "${VER}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "${VER}" --repo "${{ github.repository }}" \
+              --title "Dr Heidari Apps ${VER}" \
+              --notes "در حال ساخت خودکار بسته‌های ${VER}..."
+          fi
 
   build-macos:
     needs: meta
@@ -86,10 +96,11 @@ jobs:
             [ -f "$f" ] && cp "$f" "release-out/Heidari-Console-macOS-Intel-${VER}.dmg"
           done
           ls -lh release-out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-macos
-          path: apps/staff-desktop/release-out/*.dmg
+      - name: Upload macOS installers directly to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: gh release upload "${VER}" release-out/*.dmg --repo "${{ github.repository }}" --clobber
 
   build-windows:
     needs: meta
@@ -127,10 +138,12 @@ jobs:
             [ -f "$f" ] && cp "$f" "release-out/Heidari-Console-Windows-x64-${VER}.exe"
           done
           ls -lh release-out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-windows
-          path: apps/staff-desktop/release-out/*.exe
+      - name: Upload Windows installer directly to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.meta.outputs.version }}
+        shell: bash
+        run: gh release upload "${VER}" release-out/*.exe --repo "${{ github.repository }}" --clobber
 
   build-android:
     needs: meta
@@ -214,10 +227,11 @@ jobs:
           cp app/build/outputs/apk/release/*.apk "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.apk"
           cp app/build/outputs/bundle/release/*.aab "../release-out/Heidari-${{ matrix.app.name }}-Android-${VER}.aab"
           ls -lh ../release-out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-android-${{ matrix.app.name }}
-          path: ${{ matrix.app.dir }}/release-out/*
+      - name: Upload Android packages directly to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: gh release upload "${VER}" release-out/* --repo "${{ github.repository }}" --clobber
 
   build-ios:
     needs: [meta, build-macos]
@@ -398,10 +412,11 @@ jobs:
       - name: Remove temporary iOS keychain
         if: always() && steps.ios_creds.outputs.enabled == 'true'
         run: security delete-keychain "$KEYCHAIN" || true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-ios-${{ matrix.app.name }}
-          path: ${{ matrix.app.dir }}/release-out/*
+      - name: Upload iOS packages directly to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: gh release upload "${VER}" release-out/* --repo "${{ github.repository }}" --clobber
 
   publish-release:
     needs: [meta, build-macos, build-windows, build-android, build-ios]
@@ -409,10 +424,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
+      - name: Download built assets from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p release-assets
+          gh release download "${VER}" --repo "${{ github.repository }}" --dir release-assets --clobber
+          ls -lh release-assets
       - name: Create Latest-Alias Files & Generate SHA256 Checksums
         working-directory: release-assets
         env:
