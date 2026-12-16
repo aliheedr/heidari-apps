@@ -237,7 +237,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UNUserNoti
 
           window.ClinicNativeIOS = {
             platform: 'ios',
-            version: '1.0.18',
+            version: '1.0.19',
             liquidGlass: true,
             haptic: function(style) { post('haptic', { style: style || 'light' }); },
             share: function(opts) { post('share', opts || {}); },
