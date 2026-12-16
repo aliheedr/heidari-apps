@@ -220,10 +220,12 @@ jobs:
           path: ${{ matrix.app.dir }}/release-out/*
 
   build-ios:
-    needs: meta
+    needs: [meta, build-macos]
+    if: always() && !cancelled()
     runs-on: macos-latest
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         app:
           - { name: Patient, dir: apps/patient-mobile, bg: '#123E33' }
