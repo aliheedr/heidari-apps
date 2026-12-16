@@ -68,6 +68,7 @@ with open(os.path.join(IOS_APP_DIR, "ClinicNativeIOS.swift"), "w", encoding="utf
     f.write(src_swift)
 
 shutil.copyfile(os.path.join(HERE, "AppDelegate.swift"), os.path.join(IOS_APP_DIR, "AppDelegate.swift"))
+shutil.copyfile(os.path.join(HERE, "ClinicAppIntents.swift"), os.path.join(IOS_APP_DIR, "ClinicAppIntents.swift"))
 for extra_swift in ("SceneDelegate.swift", "CapacitorView.swift"):
     src_extra = os.path.join(HERE, extra_swift)
     dst_extra = os.path.join(IOS_APP_DIR, extra_swift)
@@ -83,41 +84,41 @@ for candidate in ("ContentView.swift", "App.swift", "MainApp.swift"):
             txt = txt.replace("CapacitorView()", "CapacitorView().ignoresSafeArea()")
             with open(p, "w", encoding="utf-8") as f:
                 f.write(txt)
-for extra_swift in ("SceneDelegate.swift", "CapacitorView.swift"):
-    src_extra = os.path.join(HERE, extra_swift)
-    dst_extra = os.path.join(IOS_APP_DIR, extra_swift)
-    if os.path.exists(src_extra) and os.path.exists(dst_extra):
-        shutil.copyfile(src_extra, dst_extra)
 
 pbx_text = open(PBX, encoding="utf-8").read()
-if "ClinicNativeIOS.swift" not in pbx_text:
-    FILE_REF = "A1C000012600000000000001"
-    BUILD_FILE = "A1C000012600000000000002"
-    pbx_text = pbx_text.replace(
+def _inject_swift_into_pbx(pbx, filename, file_ref, build_file):
+    if filename in pbx:
+        return pbx
+    pbx = pbx.replace(
         "/* Begin PBXBuildFile section */\n",
-        f"/* Begin PBXBuildFile section */\n\t\t{BUILD_FILE} /* ClinicNativeIOS.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {FILE_REF} /* ClinicNativeIOS.swift */; }};\n",
+        f"/* Begin PBXBuildFile section */\n\t\t{build_file} /* {filename} in Sources */ = {{isa = PBXBuildFile; fileRef = {file_ref} /* {filename} */; }};\n",
         1,
     )
-    pbx_text = pbx_text.replace(
+    pbx = pbx.replace(
         "/* Begin PBXFileReference section */\n",
-        f"/* Begin PBXFileReference section */\n\t\t{FILE_REF} /* ClinicNativeIOS.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClinicNativeIOS.swift; sourceTree = \"<group>\"; }};\n",
+        f"/* Begin PBXFileReference section */\n\t\t{file_ref} /* {filename} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {filename}; sourceTree = \"<group>\"; }};\n",
         1,
     )
-    pbx_text = re.sub(
+    pbx = re.sub(
         r"([0-9A-F]{24}\s*/\*\s*AppDelegate\.swift\s*\*/,)",
-        r"\1\n\t\t\t\t" + FILE_REF + " /* ClinicNativeIOS.swift */,",
-        pbx_text,
+        r"\1\n\t\t\t\t" + file_ref + f" /* {filename} */,",
+        pbx,
         count=1,
     )
-    pbx_text = re.sub(
+    pbx = re.sub(
         r"([0-9A-F]{24}\s*/\*\s*AppDelegate\.swift in Sources\s*\*/,)",
-        r"\1\n\t\t\t\t" + BUILD_FILE + " /* ClinicNativeIOS.swift in Sources */,",
-        pbx_text,
+        r"\1\n\t\t\t\t" + build_file + f" /* {filename} in Sources */,",
+        pbx,
         count=1,
     )
-    with open(PBX, "w", encoding="utf-8") as f:
-        f.write(pbx_text)
-    assert "ClinicNativeIOS.swift in Sources" in pbx_text
+    return pbx
+
+pbx_text = _inject_swift_into_pbx(pbx_text, "ClinicNativeIOS.swift", "A1C000012600000000000001", "A1C000012600000000000002")
+pbx_text = _inject_swift_into_pbx(pbx_text, "ClinicAppIntents.swift", "A1C000012600000000000003", "A1C000012600000000000004")
+with open(PBX, "w", encoding="utf-8") as f:
+    f.write(pbx_text)
+assert "ClinicNativeIOS.swift in Sources" in pbx_text
+assert "ClinicAppIntents.swift in Sources" in pbx_text
 
 with open(PLIST, "rb") as f:
     data = plistlib.load(f)
@@ -126,6 +127,7 @@ data["NSFaceIDUsageDescription"] = f"ورود سریع و حفظ محرمانگ�
 data["NSCalendarsUsageDescription"] = f"افزودن خودکار نوبت {app_name} به تقویم آیفون شما"
 data["NSCalendarsWriteOnlyAccessUsageDescription"] = f"افزودن خودکار نوبت {app_name} به تقویم آیفون شما"
 data["UIStatusBarStyle"] = "UIStatusBarStyleDarkContent"
+data["UIViewControllerBasedStatusBarAppearance"] = False
 
 if ROLE == "staff":
     data["UIApplicationShortcutItems"] = [

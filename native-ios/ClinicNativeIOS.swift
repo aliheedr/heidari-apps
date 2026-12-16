@@ -84,7 +84,7 @@ private struct NativeTabItem: Equatable {
 
 // MARK: - Native iOS 26 Experience Manager
 
-final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
+final class ClinicNativeExperience: NSObject, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     static let shared = ClinicNativeExperience()
 
     private weak var window: UIWindow?
@@ -99,6 +99,9 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
     private var tabButtons: [UIControl] = []
     private var currentTabs: [NativeTabItem] = []
     private var isKeyboardVisible = false
+    private var isOverlayOpen = false
+    private let notifRequestedKey = "clinic_notif_requested_v1"
+    private let widgetSnapshotKey = "clinic_widget_snapshot_v1"
 
     private var refreshControl: UIRefreshControl?
     private var lockOverlay: UIView?
@@ -174,8 +177,10 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         self.bridgeVC = root
         self.webView = wv
 
+        UNUserNotificationCenter.current().delegate = self
         configureWebView(wv, rootView: root.view)
         observeSystemEvents()
+        requestNotificationPermissionIfNeeded()
 
         if isBiometricLockEnabled && !isUnlocked {
             showPrivacyLock(promptBiometrics: true)
@@ -191,6 +196,10 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
 
     private func configureWebView(_ wv: WKWebView, rootView: UIView) {
         let lightSurface = UIColor(hex: ClinicIOSBrandConfig.brandHex == "#1E4D3F" ? "#FAF6F2" : "#F7F9F7")
+
+        // Lock initial interface style to .light so status bar clock/battery are always dark & readable on light clinic UI
+        bridgeVC?.overrideUserInterfaceStyle = .light
+        activeKeyWindow()?.overrideUserInterfaceStyle = .light
 
         // True edge-to-edge (ZERO green top/bottom bars!)
         rootView.backgroundColor = lightSurface
@@ -228,17 +237,22 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
 
           window.ClinicNativeIOS = {
             platform: 'ios',
+            version: '1.0.18',
             liquidGlass: true,
             haptic: function(style) { post('haptic', { style: style || 'light' }); },
             share: function(opts) { post('share', opts || {}); },
             openExternal: function(url) { post('openExternal', { url: url }); },
+            requestNotifications: function() { post('requestNotifications', {}); },
+            notify: function(opts) { post('notify', opts || {}); },
+            setBadge: function(count) { post('setBadge', { count: Number(count) || 0 }); },
+            saveWidgetSnapshot: function(data) { post('saveWidgetSnapshot', data || {}); },
             scheduleReminder: function(opts) { post('scheduleReminder', opts || {}); },
             addToCalendar: function(opts) { post('addToCalendar', opts || {}); },
             toggleBiometric: function() { post('toggleBiometric', {}); },
             lockNow: function() { post('lockNow', {}); }
           };
 
-          // Sync page background color to native WebView so safe areas NEVER show a mismatched bar
+          // Sync page background color to native WebView so safe areas & status bar NEVER clash
           var lastBg = '';
           function syncPageSurface() {
             try {
@@ -257,14 +271,35 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
           var activeNavEl = null;
           var activeNavItems = [];
           var lastTabSignature = '';
+          var lastOverlayState = false;
+          var lastSyncedBadge = -1;
+
+          function hasOpenOverlay() {
+            try {
+              var els = document.querySelectorAll('.dlg:not([hidden]), .pal:not([hidden]), .msh.on, .sheet.open, .sheet.on, #atMoreSheet.open, #atMoreSheet.on, [role="dialog"]:not([hidden])');
+              for (var i = 0; i < els.length; i++) {
+                var cs = getComputedStyle(els[i]);
+                if (cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05) {
+                  return true;
+                }
+              }
+            } catch (e) {}
+            return false;
+          }
+
+          function parsePersianDigits(str) {
+            if (!str) return 0;
+            var norm = String(str).replace(/[۰-۹]/g, function(d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); }).replace(/[^0-9]/g, '');
+            return parseInt(norm, 10) || 0;
+          }
 
           function findBottomNav() {
             var vh = window.innerHeight || 800;
-            var candidates = document.querySelectorAll('nav, .bnav, .mseg, .tabbar, [role="tablist"], footer');
+            var candidates = document.querySelectorAll('#atMobDock, nav, .bnav, .mseg, .tabbar, [role="tablist"], footer');
             var best = null;
             for (var i = 0; i < candidates.length; i++) {
               var el = candidates[i];
-              if (el.hasAttribute('data-no-native-tabbar')) continue;
+              if (el.hasAttribute('data-no-native-tabbar') && el.id !== 'atMobDock') continue;
               var cs = getComputedStyle(el);
               if (cs.display === 'none') continue;
               if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
@@ -323,6 +358,11 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
 
           function syncBottomNav() {
             syncPageSurface();
+            var ov = hasOpenOverlay();
+            if (ov !== lastOverlayState) {
+              lastOverlayState = ov;
+              post('setOverlayOpen', { open: ov });
+            }
             var found = findBottomNav();
             if (!found) {
               if (lastTabSignature !== 'NONE') {
@@ -341,8 +381,15 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             activeNavItems = found.items;
 
             var tabs = [];
+            var totalBadge = 0;
             for (var i = 0; i < activeNavItems.length; i++) {
-              tabs.push(extractTabInfo(activeNavItems[i], i));
+              var info = extractTabInfo(activeNavItems[i], i);
+              tabs.push(info);
+              if (info.badge) totalBadge += parsePersianDigits(info.badge);
+            }
+            if (totalBadge !== lastSyncedBadge) {
+              lastSyncedBadge = totalBadge;
+              post('setBadge', { count: Math.min(totalBadge, 99) });
             }
             var sig = JSON.stringify(tabs);
             if (sig !== lastTabSignature) {
@@ -454,8 +501,10 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             updateActiveTabVisuals(tabs: tabs, animated: true)
         }
 
-        if !isKeyboardVisible {
+        if !isKeyboardVisible && !isOverlayOpen {
             showTabBar(animated: true)
+        } else {
+            hideTabBar(animated: false)
         }
         webView?.evaluateJavaScript("window.__clinicNativeTabBarActive && window.__clinicNativeTabBarActive(true);", completionHandler: nil)
     }
@@ -470,7 +519,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         shadowWrap.layer.shadowOffset = CGSize(width: 0, height: 8)
         shadowWrap.alpha = 0
 
-        let glass = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemChromeMaterial, interactive: false))
+        let glass = UIVisualEffectView(effect: makeLiquidGlassEffect(fallback: .systemChromeMaterial, interactive: true))
         glass.isUserInteractionEnabled = true
         glass.contentView.isUserInteractionEnabled = true
         glass.translatesAutoresizingMaskIntoConstraints = false
@@ -719,7 +768,11 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         let g = CGFloat(numbers[1] / 255.0)
         let b = CGFloat(numbers[2] / 255.0)
         let color = UIColor(red: r, green: g, blue: b, alpha: 1.0)
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        let interfaceStyle: UIUserInterfaceStyle = luminance >= 0.5 ? .light : .dark
         DispatchQueue.main.async { [weak self] in
+            self?.bridgeVC?.overrideUserInterfaceStyle = interfaceStyle
+            self?.activeKeyWindow()?.overrideUserInterfaceStyle = interfaceStyle
             self?.bridgeVC?.view.backgroundColor = color
             self?.webView?.backgroundColor = color
             self?.webView?.scrollView.backgroundColor = color
@@ -741,7 +794,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
 
     @objc private func keyboardWillHide() {
         isKeyboardVisible = false
-        if !currentTabs.isEmpty {
+        if !currentTabs.isEmpty && !isOverlayOpen {
             showTabBar(animated: true)
         }
     }
@@ -911,6 +964,7 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
         }
         ClinicHaptics.impact(.medium)
         switch type {
+        case "clinic.today": loadURLString(ClinicIOSBrandConfig.homeURL)
         case "clinic.booking": loadURLString(ClinicIOSBrandConfig.bookingURL)
         case "clinic.records": loadURLString(ClinicIOSBrandConfig.recordsURL)
         case "clinic.services": loadURLString(ClinicIOSBrandConfig.servicesURL)
@@ -941,6 +995,18 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
                 syncSurfaceColor(cssRGB: bg)
             }
 
+        case "setOverlayOpen":
+            let open = (payload["open"] as? NSNumber)?.boolValue ?? false
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.isOverlayOpen = open
+                if open {
+                    self.hideTabBar(animated: true)
+                } else if !self.isKeyboardVisible && !self.currentTabs.isEmpty {
+                    self.showTabBar(animated: true)
+                }
+            }
+
         case "syncTabs":
             let rawList = payload["tabs"] as? [[String: Any]] ?? []
             let parsed = rawList.compactMap { item -> NativeTabItem? in
@@ -954,6 +1020,19 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             DispatchQueue.main.async { [weak self] in
                 self?.updateNativeTabBar(with: parsed)
             }
+
+        case "requestNotifications":
+            requestNotificationAuthorization()
+
+        case "notify":
+            postInstantNotification(payload: payload)
+
+        case "setBadge":
+            let count = (payload["count"] as? NSNumber)?.intValue ?? 0
+            updateAppBadgeCount(count)
+
+        case "saveWidgetSnapshot":
+            saveWidgetSnapshot(payload: payload)
 
         case "haptic":
             let style = payload["style"] as? String ?? "light"
@@ -1028,6 +1107,9 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
             content.title = title
             content.body = body
             content.sound = .default
+            if let urlStr = payload["url"] as? String {
+                content.userInfo = ["url": urlStr]
+            }
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
             let req = UNNotificationRequest(identifier: "clinic.reminder.\(id)", content: content, trigger: trigger)
             center.add(req) { err in
@@ -1036,6 +1118,92 @@ final class ClinicNativeExperience: NSObject, WKScriptMessageHandler {
                 }
             }
         }
+    }
+
+    // MARK: - Rich iOS Notifications, Foreground Banners, Badge & Widget Snapshot
+
+    private func requestNotificationPermissionIfNeeded() {
+        guard !UserDefaults.standard.bool(forKey: notifRequestedKey) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self else { return }
+            UserDefaults.standard.set(true, forKey: self.notifRequestedKey)
+            self.requestNotificationAuthorization()
+        }
+    }
+
+    func requestNotificationAuthorization() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    private func postInstantNotification(payload: [String: Any]) {
+        let id = payload["id"] as? String ?? UUID().uuidString
+        let title = payload["title"] as? String ?? ClinicIOSBrandConfig.appTitle
+        let subtitle = payload["subtitle"] as? String ?? ""
+        let body = payload["body"] as? String ?? "اعلان جدید از مطب"
+        let urlStr = payload["url"] as? String ?? ClinicIOSBrandConfig.homeURL
+        let badge = (payload["badge"] as? NSNumber)?.intValue
+
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            if !subtitle.isEmpty { content.subtitle = subtitle }
+            content.body = body
+            content.sound = .default
+            content.userInfo = ["url": urlStr]
+            if let b = badge { content.badge = NSNumber(value: max(0, b)) }
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.0, repeats: false)
+            let req = UNNotificationRequest(identifier: "clinic.alert.\(id)", content: content, trigger: trigger)
+            center.add(req) { err in
+                if err == nil {
+                    DispatchQueue.main.async {
+                        ClinicHaptics.notify(.success)
+                        if let b = badge { self?.updateAppBadgeCount(b) }
+                    }
+                }
+            }
+        }
+    }
+
+    func updateAppBadgeCount(_ count: Int) {
+        let safeCount = max(0, count)
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(safeCount) { _ in }
+        } else {
+            DispatchQueue.main.async {
+                UIApplication.shared.applicationIconBadgeNumber = safeCount
+            }
+        }
+    }
+
+    private func saveWidgetSnapshot(payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        UserDefaults.standard.set(data, forKey: widgetSnapshotKey)
+        if let suite = UserDefaults(suiteName: "group.ir.drmohsenheidari.clinic") {
+            suite.set(data, forKey: widgetSnapshotKey)
+        }
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound, .badge])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if let urlStr = response.notification.request.content.userInfo["url"] as? String {
+            DispatchQueue.main.async { [weak self] in
+                self?.loadURLString(urlStr)
+            }
+        }
+        completionHandler()
     }
 
     private func addEventToAppleCalendar(payload: [String: Any]) {

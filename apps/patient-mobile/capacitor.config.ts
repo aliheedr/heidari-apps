@@ -13,14 +13,14 @@ const config: CapacitorConfig = {
   },
   ios: {
     scheme: 'HeidariPatient',
-    appendUserAgent: 'HeidariApp/1.0.17 (patient)',
+    appendUserAgent: 'HeidariApp/1.0.18 (patient)',
     contentInset: 'never',
     allowsLinkPreview: false,
     preferredContentMode: 'mobile',
     backgroundColor: '#F7F9F7'
   },
   android: {
-    appendUserAgent: 'HeidariApp/1.0.17 (patient)',
+    appendUserAgent: 'HeidariApp/1.0.18 (patient)',
     backgroundColor: '#123E33',
     allowMixedContent: false,
     captureInput: true,
